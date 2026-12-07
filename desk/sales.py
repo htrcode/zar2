@@ -16,6 +16,45 @@ log = logging.getLogger("invoice-bot.sales")
 TicketChannel = Union[discord.TextChannel, discord.Thread]
 
 
+def channel_category_id(channel) -> Optional[int]:
+    """The category a channel sits in (threads read it from their parent channel)."""
+    category_id = getattr(channel, "category_id", None)
+    if category_id is None:
+        category_id = getattr(getattr(channel, "parent", None), "category_id", None)
+    return category_id
+
+
+def followup_ticket_channel(bot, deal: dict):
+    """The deal's linked ticket channel, only while that ticket is in the Follow Up category.
+
+    A follow-up reminder belongs to the Follow Up department: when the deal's
+    ticket sits in another category (Billing, Support, closed, ...) the reminder
+    must not be posted there.
+    """
+    channel_id = deal.get("ticket_channel_id")
+    if not channel_id:
+        return None
+    channel = bot.get_channel(channel_id)
+    if channel is None:
+        return None  # ticket channel deleted: nothing to post in
+    cfg = config.tickets_for(getattr(channel, "guild", None))
+    followup_id = (cfg.categories or {}).get("followup")
+    if not followup_id or channel_category_id(channel) != int(followup_id):
+        return None
+    return channel
+
+
+def reminder_targets(bot, deal: dict) -> list:
+    """Channels a follow-up reminder goes to: #sales, plus the Follow Up ticket if any."""
+    targets = []
+    if config.SALES_CHANNEL_ID:
+        targets.append(config.SALES_CHANNEL_ID)
+    channel = followup_ticket_channel(bot, deal)
+    if channel is not None:
+        targets.append(channel.id)
+    return list(dict.fromkeys(targets))
+
+
 @app_commands.guild_only()
 class Sales(commands.GroupCog, group_name="sales", group_description="Buying enquiries and follow-ups"):
     def __init__(self, bot):
@@ -238,13 +277,8 @@ class Sales(commands.GroupCog, group_name="sales", group_description="Buying enq
                     ui._field("Note", deal["follow_up_note"][:300]) if deal.get("follow_up_note") else "",
                     ui._field("Ticket", f"<#{deal['ticket_channel_id']}>") if deal.get("ticket_channel_id") else "",
                 ]))
-                targets = []
-                if config.SALES_CHANNEL_ID:
-                    targets.append(config.SALES_CHANNEL_ID)
-                if deal.get("ticket_channel_id"):
-                    targets.append(deal["ticket_channel_id"])
                 sent = False
-                for channel_id in dict.fromkeys(targets):
+                for channel_id in reminder_targets(self.bot, deal):
                     channel = self.bot.get_channel(channel_id)
                     if channel is None:
                         continue

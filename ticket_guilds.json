@@ -1,0 +1,77 @@
+{
+  "_comment": "Copy this file to ticket_guilds.json and replace every value with the real id from YOUR server. Keys are Discord server (guild) ids. A server that is not listed here cannot open or manage tickets. Category keys: tickets, billing, support, partnership, recruitment, active, outdated, followup, free. The panel_* keys are the wording of that server's public ticket panel (use \\n for line breaks).",
+  "000000000000000000": {
+    "name": "First server",
+    "panel_channel_id": 0,
+    "panel_title": "Need Hosting? Create a Ticket",
+    "panel_description": "Create a ticket and our team will assist you. Our staff will identify your request and route your ticket to the appropriate department.",
+    "panel_button": "Create Ticket",
+    "staff_role_ids": [],
+    "cross_department_role_ids": [],
+    "log_channel_id": 0,
+    "closed_category_id": 0,
+    "prefix": "ticket",
+    "closed_prefix": "closed",
+    "stale_days": 3,
+    "max_open_per_user": 3,
+    "categories": {
+      "tickets": 0,
+      "billing": 0,
+      "support": 0,
+      "partnership": 0,
+      "recruitment": 0,
+      "active": 0,
+      "outdated": 0,
+      "followup": 0,
+      "free": 0
+    },
+    "department_roles": {
+      "tickets": [],
+      "billing": [],
+      "support": [],
+      "partnership": [],
+      "recruitment": [],
+      "active": [],
+      "outdated": [],
+      "followup": [],
+      "free": []
+    }
+  },
+  "1248635413179142288": {
+    "name": "HTR HOST",
+    "panel_channel_id": 1264973961670824100,
+    "panel_title": "Looking",
+    "panel_description": "Open a ticket here and this server's team will help you.",
+    "panel_button": "Open a ticket",
+    "staff_role_ids": [1306187155147849790],
+    "cross_department_role_ids": [1306187155147849790],
+    "log_channel_id": 0,
+    "closed_category_id": 0,
+    "prefix": "ticket",
+    "closed_prefix": "closed",
+    "stale_days": 3,
+    "max_open_per_user": 3,
+    "categories": {
+      "tickets": 1570964578282774578,
+      "billing": 1534036996362735786,
+      "support": 1534037953859424266,
+      "partnership": 1534038747602227250,
+      "recruitment": 1534041690795409518,
+      "active": 1570964912950218762,
+      "outdated": 1570964973683998730,
+      "followup": 1570965147651018842,
+      "free": 1571927535175073802
+    },
+    "department_roles": {
+      "tickets": [],
+      "billing": [],
+      "support": [],
+      "partnership": [],
+      "recruitment": [],
+      "active": [],
+      "outdated": [],
+      "followup": [],
+      "free": []
+    }
+  }
+}

@@ -28,7 +28,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # ==========================================================================
 # EDIT THESE
 # ==========================================================================
-BOT_TOKEN = "MTU2MTAxOTI5NjQ0NzA3ODU3Mg.GUvRKF.HDwGLStxj1WEloe4rCmz8pyOnWS-CksJmEio7Y"  # paste your bot token between the quotes
+BOT_TOKEN = ""  # paste your bot token between the quotes
 
 # Your server id(s). One id, or several separated by commas: "123,456".
 # The bot must already be IN the server. Leave "" to sync commands globally.

@@ -193,6 +193,13 @@ CREATE TABLE IF NOT EXISTS ticket_members (
     added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (ticket_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS ticket_staff_users (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    added_by INTEGER NOT NULL,
+    added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (guild_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS deals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ticket_id INTEGER REFERENCES tickets(id),
@@ -1880,6 +1887,43 @@ class Database:
                 await self.conn.rollback()
                 return False
             await self._audit(actor_id, "ticket.member_remove", "ticket", ticket_id, {"user": user_id})
+            await self.conn.commit()
+            return True
+
+    # ---------- ticket-staff access for one member in a whole server (/ticket grant) ----------
+    async def all_ticket_staff_users(self) -> list[dict]:
+        """Every granted member, so the ticket cog can load its cache once at start-up."""
+        return [dict(r) for r in await self.fetchall(
+            "SELECT guild_id, user_id FROM ticket_staff_users ORDER BY guild_id, added_at, user_id")]
+
+    async def ticket_staff_users(self, guild_id: int) -> list[int]:
+        rows = await self.fetchall(
+            "SELECT user_id FROM ticket_staff_users WHERE guild_id=? ORDER BY added_at, user_id", (guild_id,))
+        return [r["user_id"] for r in rows]
+
+    async def add_ticket_staff_user(self, actor_id: int, guild_id: int, user_id: int) -> bool:
+        """False when that member already has granted access in this server."""
+        async with self.lock:
+            cur = await self.conn.execute(
+                "INSERT OR IGNORE INTO ticket_staff_users(guild_id, user_id, added_by) VALUES (?,?,?)",
+                (guild_id, user_id, actor_id))
+            if cur.rowcount != 1:
+                await self.conn.rollback()
+                return False
+            await self._audit(actor_id, "ticket.staff_grant", "ticket_staff", user_id,
+                              {"guild_id": guild_id})
+            await self.conn.commit()
+            return True
+
+    async def remove_ticket_staff_user(self, actor_id: int, guild_id: int, user_id: int) -> bool:
+        async with self.lock:
+            cur = await self.conn.execute(
+                "DELETE FROM ticket_staff_users WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            if cur.rowcount != 1:
+                await self.conn.rollback()
+                return False
+            await self._audit(actor_id, "ticket.staff_revoke", "ticket_staff", user_id,
+                              {"guild_id": guild_id})
             await self.conn.commit()
             return True
 

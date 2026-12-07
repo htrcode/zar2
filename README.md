@@ -81,6 +81,21 @@ Roles, Administrator, …) on one of the setup's own roles. Use `/ticket sync pr
 you really want the overwrites replaced with exactly the setup's list and hand-granted
 access removed.
 
+### Giving one person access to every ticket
+
+Staff roles are the normal way in. To let a single member — a new helper or a supervisor without a
+role — see and manage **every** ticket in the server, use `/ticket grant member:@name`:
+
+* they get access to every open ticket channel that already exists, including other departments',
+* every new ticket includes them automatically, and their access survives close, reopen and Move,
+* the grant is saved in `data/bot.db`, so it is still there after a restart,
+* `/ticket revoke member:@name` takes it back (all their ticket channels are cleaned too).
+
+Only an administrator or one of the server's own ticket staff can grant or revoke, and a granted
+member cannot grant access to anyone else. This is per server: a grant never reaches another
+server's tickets. If a channel edit failed (the reply says so), `/ticket sync all_tickets:True`
+adds the missing access.
+
 ### Multiple servers (one ticket system per server)
 
 To run the ticket system in more than one server, copy `ticket_guilds.example.json` to
@@ -164,7 +179,7 @@ server (guild) id:
 
 Itemised item line: `name | quantity | unit price | type=VPS; server=Hector-VPS-12; node=Ryzen; plan=4GB; id=HX-1122; link=https://...`
 
-**Tickets** (`/ticket ...`): `open`, `panel`, `setup`, `sync`, `info`, `list`, `claim`, `assign`, `note`, `priority`, `company`, `close`, `reopen`, `transcript`, `dashboard`.
+**Tickets** (`/ticket ...`): `open`, `panel`, `setup`, `sync`, `info`, `list`, `claim`, `add`, `remove`, `grant`, `revoke`, `assign`, `note`, `priority`, `company`, `close`, `reopen`, `transcript`, `dashboard`.
 All of them use the ticket setup of the server the command runs in (`ticket_guilds.json`, or the flat `TICKET_*` settings when that file is absent).
 Panels have buttons: Claim, Create Invoice, Linked Ticket, Add Note, Transcript, Sales, Close/Reopen and Move.
 The dashboard shows the category, subject, client, status, priority and history — not the ticket type, the

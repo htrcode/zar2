@@ -47,10 +47,12 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         self._tasks: set = set()
         self._deleting: set[int] = set()   # tickets being deleted right now
         self._upgraded = False             # the start-up dashboard refresh has run
+        self._staff_users: dict[int, set[int]] = {}   # server id -> members given access with /ticket grant
         self.stale_digest.start()
 
     async def cog_load(self):
         self.bot.db.subscribe(self._on_db_event)  # dashboards follow database changes
+        await self._load_staff_users()
         if not config.TICKET_GUILDS and not config.TICKET_DEFAULT_CATEGORY_ID:
             log.warning("TICKET_DEFAULT_CATEGORY_ID is not set: new tickets go to the Billing category "
                         "(TICKET_CATEGORY_ID) or the server root.")
@@ -94,8 +96,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         """Staff check: this server's ticket roles first, then the global staff roles."""
-        cfg = config.tickets_for(interaction.guild)
-        if cfg.is_ticket_staff(interaction.user) or is_staff(interaction.user):
+        if self.is_ticket_staff_member(interaction.user, interaction.guild) or is_staff(interaction.user):
             return True
         return await staff_interaction_check(interaction)
 
@@ -162,6 +163,45 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                 "config.py, or use `ticket_guilds.json` for one setup per server.")
 
     # ------------------------------------------------------------------ helpers
+    async def _load_staff_users(self) -> None:
+        """Cache the members given ticket access with ``/ticket grant`` (per server)."""
+        self._staff_users = {}
+        try:
+            for row in await self.bot.db.all_ticket_staff_users():
+                self._staff_users.setdefault(int(row["guild_id"]), set()).add(int(row["user_id"]))
+        except Exception:
+            log.exception("Could not load the members given ticket access")
+
+    @staticmethod
+    def _guild_id(guild) -> Optional[int]:
+        """A guild id from a Guild, an id or None."""
+        guild_id = getattr(guild, "id", guild)
+        try:
+            return int(guild_id) if guild_id else None
+        except (TypeError, ValueError):
+            return None
+
+    def granted_staff_ids(self, guild) -> set[int]:
+        """Members given ticket access in this server with ``/ticket grant``."""
+        guild_id = self._guild_id(guild)
+        if guild_id is None:
+            return set()
+        return set(getattr(self, "_staff_users", {}).get(guild_id, ()))
+
+    def is_ticket_staff_member(self, user, guild) -> bool:
+        """This server's ticket staff roles, or a member given access with ``/ticket grant``."""
+        if getattr(user, "id", None) in self.granted_staff_ids(guild):
+            return True
+        return config.tickets_for(guild).is_ticket_staff(user)
+
+    @staticmethod
+    def _staff_user_overwrite(closed: bool = False) -> discord.PermissionOverwrite:
+        """What a member given ticket access may do: the same as one of the staff roles."""
+        return discord.PermissionOverwrite(
+            view_channel=not closed, send_messages=not closed, attach_files=not closed,
+            read_message_history=True, manage_messages=not closed, add_reactions=not closed,
+        )
+
     @staticmethod
     def _member_overwrite(closed: bool = False) -> discord.PermissionOverwrite:
         """What a person in the ticket (the owner, or someone added with /ticket add) may do in the channel."""
@@ -172,13 +212,15 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
 
     @staticmethod
     def _overwrites(guild: discord.Guild, client_id: int | None, closed: bool = False,
-                    department: Optional[str] = None, drop_roles=(), cfg=None, member_ids=()):
+                    department: Optional[str] = None, drop_roles=(), cfg=None, member_ids=(),
+                    staff_user_ids=()):
         """Channel permissions for a ticket channel.
 
         Access is granted to the ticket owner, the bot, the global ticket staff
         roles (``TICKET_STAFF_ROLE_IDS``), the cross-department roles and the
         ticket's own **department** staff (its category's roles), and ``member_ids``: the
-        people added with ``/ticket add`` (they are kept here because every close, reopen
+        people added with ``/ticket add`` and ``staff_user_ids``: members given access to the
+        whole server with ``/ticket grant`` (both are kept here because every close, reopen
         and move rebuilds the whole permission list). ``drop_roles``
         are role ids that must be denied even when their category would grant
         access — that is how the previous department is locked out on a move.
@@ -192,6 +234,10 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         for user_id in member_ids:
             if user_id != client_id:
                 overwrites[guild.get_member(user_id) or discord.Object(id=user_id)] = Tickets._member_overwrite(closed)
+        for user_id in staff_user_ids:  # /ticket grant: staff-level access, every department
+            if user_id != client_id:
+                overwrites[guild.get_member(user_id) or discord.Object(id=user_id)] = \
+                    Tickets._staff_user_overwrite(closed)
         allowed = set(cfg.staff_role_ids) | set(cfg.cross_department_role_ids)
         allowed |= set(cfg.roles(department))
         for role_id in allowed:
@@ -265,6 +311,8 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         ticket. Everyone else is refused here *and* kept out of the channel by its
         permission overwrites, so they cannot read its contents either.
         """
+        if getattr(user, "id", None) in self.granted_staff_ids(guild):
+            return True  # given access to every ticket of this server with /ticket grant
         if getattr(user, "roles", None) is None:
             return False
         return config.tickets_for(guild).can_manage(user, department)
@@ -451,7 +499,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         if client is None:
             await self._respond(interaction, "❌ Pick the client for this ticket.")
             return None
-        if not cfg.is_ticket_staff(interaction.user):
+        if not self.is_ticket_staff_member(interaction.user, guild):
             open_count = await self.bot.db.count_open_tickets(client.id, guild.id)
             if cfg.max_open_per_user and open_count >= cfg.max_open_per_user:
                 await self._respond(
@@ -484,7 +532,8 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                 category=category,
                 overwrites=self._overwrites(guild, client.id,
                                             department=cfg.category_key(category_id) or department
-                                            or "tickets", cfg=cfg),
+                                            or "tickets", cfg=cfg,
+                                            staff_user_ids=self.granted_staff_ids(guild)),
                 topic=f"{kind.title()} · {subject[:100]} · client {client}"[:1024],
                 reason=f"Ticket opened by {interaction.user}",
             )
@@ -645,7 +694,8 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                 name=safe_channel_name(f"{cfg.closed_prefix}-{ticket_number(ticket_id).rsplit('-', 1)[-1]}", 90),
                 overwrites=self._overwrites(guild, ticket.get("client_discord_id"), closed=True,
                                             department=self.department_of(channel), cfg=cfg,
-                                            member_ids=await self.bot.db.ticket_members(ticket_id)),
+                                            member_ids=await self.bot.db.ticket_members(ticket_id),
+                                            staff_user_ids=self.granted_staff_ids(guild)),
                 reason=f"Closed by {actor}",
             )
             closed_category = self._category(guild, cfg.closed_category_id)
@@ -688,7 +738,8 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                     guild, ticket.get("client_discord_id"), closed=False,
                     department=cfg.category_key(category.id) if category else None,
                     drop_roles=cfg.all_department_role_ids, cfg=cfg,
-                    member_ids=await self.bot.db.ticket_members(ticket_id)),
+                    member_ids=await self.bot.db.ticket_members(ticket_id),
+                    staff_user_ids=self.granted_staff_ids(guild)),
                 reason=f"Reopened by {actor}",
             )
             if category:
@@ -777,6 +828,118 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                                       f"{ui._field('Removed By', actor.mention)}", timeout=180))
             except discord.HTTPException:
                 log.warning("Could not post the member-removed notice in ticket %s", ticket_id)
+
+    # ------------------------------------------------------------------ server-wide access
+    async def _server_ticket_rows(self, guild: discord.Guild, *, open_only: bool = True) -> list:
+        """This server's tickets that still have a channel (optionally only the open ones)."""
+        sql = ("SELECT id, channel_id, status, client_discord_id FROM tickets "
+               "WHERE guild_id=? AND channel_id IS NOT NULL")
+        if open_only:
+            sql += " AND status!='closed'"
+        return await self.bot.db.fetchall(sql + " ORDER BY id", (guild.id,))
+
+    def _remember_grant(self, guild_id: int, user_id: int, present: bool = True) -> None:
+        """Keep the in-memory list in step with the database (views check it synchronously)."""
+        cache = getattr(self, "_staff_users", None)
+        if cache is None:
+            cache = self._staff_users = {}
+        if present:
+            cache.setdefault(int(guild_id), set()).add(int(user_id))
+            return
+        members = cache.get(int(guild_id))
+        if members is not None:
+            members.discard(int(user_id))
+            if not members:
+                cache.pop(int(guild_id), None)
+
+    async def grant_ticket_staff(self, guild: discord.Guild, member, actor) -> tuple[int, int]:
+        """Let one member see and manage every ticket in this server, existing ones included.
+
+        The permission is saved first, then written to the open ticket channels, and the member is
+        remembered so every later close, reopen and department move gives it back. Returns
+        (tickets updated, tickets that could not be updated). Raises ValueError (worded for staff)
+        when nothing was changed.
+        """
+        if guild is None:
+            raise ValueError("This can only be used inside a server.")
+        if getattr(member, "bot", False):
+            raise ValueError("Bots cannot be given ticket access.")
+        cfg = config.tickets_for(guild)
+        if not cfg.configured:
+            raise ValueError(self.unconfigured_message(guild, cfg).lstrip("❌ "))
+        if cfg.is_ticket_staff(member):
+            raise ValueError(f"{member.mention} already has ticket access through their roles, so nothing "
+                             "was changed.")
+        if member.id in self.granted_staff_ids(guild):
+            raise ValueError(f"{member.mention} already has ticket access in this server. "
+                             "Use `/ticket revoke` to take it back.")
+        if not await self.bot.db.add_ticket_staff_user(actor.id, guild.id, member.id):
+            raise ValueError(f"{member.mention} already has ticket access in this server. "
+                             "Use `/ticket revoke` to take it back.")
+        self._remember_grant(guild.id, member.id)
+        updated = failed = 0
+        rows = await self._server_ticket_rows(guild)
+        for row in rows:
+            channel = self.bot.get_channel(row["channel_id"])
+            if channel is None:
+                continue  # deleted, or the bot cannot see it any more
+            try:
+                await channel.set_permissions(member, overwrite=self._staff_user_overwrite(),
+                                              reason=f"Ticket staff access granted by {actor}")
+                updated += 1
+            except discord.HTTPException:
+                failed += 1
+                log.warning("Could not give %s access to ticket %s", member.id, row["id"], exc_info=True)
+        await self._log(
+            "Ticket access granted",
+            "\n".join([ui._field("Member", member.mention),
+                       ui._field("Granted By", actor.mention),
+                       ui._field("Tickets Updated", f"{updated} of {len(rows)}")]),
+            guild_id=guild.id)
+        return updated, failed
+
+    async def revoke_ticket_staff(self, guild: discord.Guild, member, actor) -> tuple[int, int]:
+        """Take back the access given with ``grant_ticket_staff``. Roles are never touched."""
+        if guild is None:
+            raise ValueError("This can only be used inside a server.")
+        if member.id not in self.granted_staff_ids(guild):
+            raise ValueError(f"{member.mention} was not given access with `/ticket grant`, so there is nothing "
+                             "to take back. (Staff roles are managed in Discord.)")
+        updated = failed = 0
+        rows = await self._server_ticket_rows(guild, open_only=False)
+        # Access that does not come from this grant must survive the revoke: the ticket owner
+        # keeps their channel, and someone added with /ticket add keeps the ticket they were added to.
+        added_to = {r["ticket_id"] for r in await self.bot.db.fetchall(
+            "SELECT ticket_id FROM ticket_members WHERE user_id=?", (member.id,))}
+        for row in rows:
+            channel = self.bot.get_channel(row["channel_id"])
+            if channel is None:
+                continue  # deleted, or the bot cannot see it any more
+            keep = (row["client_discord_id"] == member.id or row["id"] in added_to)
+            try:
+                await channel.set_permissions(
+                    member, overwrite=self._member_overwrite(row["status"] == "closed") if keep else None,
+                    reason=f"Ticket staff access revoked by {actor}")
+                updated += 1
+            except discord.NotFound:
+                updated += 1  # the overwrite was already gone
+            except discord.HTTPException:
+                failed += 1
+                log.warning("Could not remove %s from ticket %s", member.id, row["id"], exc_info=True)
+        if failed:
+            # Their access stays recorded, so /ticket revoke can simply be run again.
+            raise ValueError(f"{member.mention} is still recorded as ticket staff: {failed} ticket "
+                             "channel(s) could not be updated (see the bot log). Nothing was taken back; "
+                             "try again in a moment.")
+        await self.bot.db.remove_ticket_staff_user(actor.id, guild.id, member.id)
+        self._remember_grant(guild.id, member.id, present=False)
+        await self._log(
+            "Ticket access revoked",
+            "\n".join([ui._field("Member", member.mention),
+                       ui._field("Revoked By", actor.mention),
+                       ui._field("Tickets Updated", f"{updated} of {len(rows)}")]),
+            guild_id=guild.id)
+        return updated, failed
 
     async def delete_ticket(self, guild: discord.Guild, ticket_id: int, actor, reason: str = "") -> dict:
         """Delete a ticket's channel for good, keeping everything that matters.
@@ -909,7 +1072,8 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         wanted = self._overwrites(
             guild, ticket.get("client_discord_id"),
             department=self.department_of(channel), cfg=cfg,
-            member_ids=await self.bot.db.ticket_members(ticket_id))
+            member_ids=await self.bot.db.ticket_members(ticket_id),
+            staff_user_ids=self.granted_staff_ids(guild))
         current = dict(getattr(channel, "overwrites", {}) or {})
         if prune:
             if self._access_matches(current, wanted, strict=True):
@@ -993,6 +1157,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                 guild, ticket.get("client_discord_id"), department=key, cfg=cfg,
                 drop_roles=[rid for rid in cfg.all_department_role_ids if rid not in cfg.roles(key)],
                 member_ids=await self.bot.db.ticket_members(ticket_id),
+                staff_user_ids=self.granted_staff_ids(guild),
             )
 
         before = {"category": getattr(channel.category, "name", None), "name": channel.name}
@@ -1100,7 +1265,8 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
     async def setup_cmd(self, interaction: discord.Interaction):
         """Report the resolved per-server configuration and what needs fixing."""
         cfg = config.tickets_for(interaction.guild)
-        if not (cfg.is_ticket_staff(interaction.user) or is_staff(interaction.user)):
+        if not (self.is_ticket_staff_member(interaction.user, interaction.guild)
+                or is_staff(interaction.user)):
             return await ui.say(interaction, "🚫 Staff only.")
         issues = self.config_issues(interaction.guild, cfg)
         lines = [ui._field("Server", f"{discord.utils.escape_markdown(interaction.guild.name)} "
@@ -1237,6 +1403,42 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             return await ui.say(interaction, f"❌ {e}")
         await ui.say(interaction, f"➖ {member.mention} was removed from **{ticket_number(row['id'])}**.")
 
+    @app_commands.command(name="grant", description="Give a member access to every ticket in this server")
+    @app_commands.describe(member="The member who should see and manage all tickets, like staff")
+    async def grant_cmd(self, interaction: discord.Interaction, member: discord.Member):
+        """Server-wide ticket access for one member (not a role, and not only one ticket)."""
+        cfg = config.tickets_for(interaction.guild)
+        if not (cfg.is_ticket_staff(interaction.user) or is_staff(interaction.user)):
+            return await ui.say(interaction, "🚫 Only this server's ticket staff or an administrator can give "
+                                            "ticket access.")
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            updated, failed = await self.grant_ticket_staff(interaction.guild, member, interaction.user)
+        except ValueError as e:
+            return await ui.say(interaction, f"❌ {e}")
+        text = (f"➕ {member.mention} can now see and manage every ticket in this server.\n"
+                f"{ui._field('Open tickets updated', str(updated))}\n"
+                "-# New tickets include them automatically; `/ticket revoke` takes it back.")
+        if failed:
+            text += (f"\n⚠️ {failed} ticket channel(s) could not be updated (see the bot log). "
+                     "Run `/ticket sync all_tickets:True` to try them again.")
+        await ui.say(interaction, text)
+
+    @app_commands.command(name="revoke", description="Take back ticket access given with /ticket grant")
+    @app_commands.describe(member="The member whose ticket access should be removed")
+    async def revoke_cmd(self, interaction: discord.Interaction, member: discord.Member):
+        cfg = config.tickets_for(interaction.guild)
+        if not (cfg.is_ticket_staff(interaction.user) or is_staff(interaction.user)):
+            return await ui.say(interaction, "🚫 Only this server's ticket staff or an administrator can take "
+                                            "ticket access back.")
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            updated, _failed = await self.revoke_ticket_staff(interaction.guild, member, interaction.user)
+        except ValueError as e:
+            return await ui.say(interaction, f"❌ {e}")
+        await ui.say(interaction, f"➖ {member.mention} no longer has ticket access in this server "
+                                  f"({updated} ticket channel(s) updated).")
+
     @app_commands.command(name="assign", description="Assign a ticket to a staff member")
     async def assign(self, interaction: discord.Interaction, staff: discord.Member,
                      ticket: Optional[int] = None):
@@ -1245,9 +1447,10 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         except ValueError as e:
             return await ui.say(interaction, f"❌ {e}")
         cfg = config.tickets_for(interaction.guild)
-        if not cfg.is_ticket_staff(staff):
+        if not self.is_ticket_staff_member(staff, interaction.guild):
             return await ui.say(interaction, "❌ That member has none of this server's ticket staff roles. "
-                                            f"Add their role to the ticket setup (`{cfg.source}`).")
+                                            f"Add their role to the ticket setup (`{cfg.source}`), or give "
+                                            "them access with `/ticket grant`.")
         await self.bot.db.set_ticket_claimed(interaction.user.id, row["id"], staff.id)
         await ui.say(interaction, f"🙋 **{ticket_number(row['id'])}** assigned to {staff.mention}.")
 

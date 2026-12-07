@@ -142,7 +142,11 @@ class _Departments:
         self._saved = (dict(config.TICKET_DEPARTMENT_ROLE_IDS),
                        list(config.ALL_DEPARTMENT_ROLE_IDS),
                        list(config.TICKET_CROSS_DEPARTMENT_ROLE_IDS),
-                       dict(config.TICKET_CATEGORIES))
+                       dict(config.TICKET_CATEGORIES),
+                       dict(config.TICKET_GUILDS))
+        # These tests use the flat TICKET_* setup: keep the deployment's
+        # ticket_guilds.json (when one is present) out of the run.
+        config.TICKET_GUILDS.clear()
         config.TICKET_DEPARTMENT_ROLE_IDS.clear()
         config.TICKET_DEPARTMENT_ROLE_IDS.update({"billing": [self.billing_id],
                                                  "support": [self.support_id]})
@@ -157,13 +161,15 @@ class _Departments:
         self.manager_role = _Role(self.manager_id, "Manager")
 
     def tearDown(self):
-        roles, all_roles, cross, categories = self._saved
+        roles, all_roles, cross, categories, guilds = self._saved
         config.TICKET_DEPARTMENT_ROLE_IDS.clear()
         config.TICKET_DEPARTMENT_ROLE_IDS.update(roles)
         config.ALL_DEPARTMENT_ROLE_IDS[:] = all_roles
         config.TICKET_CROSS_DEPARTMENT_ROLE_IDS[:] = cross
         config.TICKET_CATEGORIES.clear()
         config.TICKET_CATEGORIES.update(categories)
+        config.TICKET_GUILDS.clear()
+        config.TICKET_GUILDS.update(guilds)
         super().tearDown()
 
 

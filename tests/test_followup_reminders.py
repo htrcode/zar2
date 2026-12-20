@@ -1,4 +1,4 @@
-"""Follow-up reminders only reach tickets in the Follow Up category.
+"""Follow-up reminders go to the sales channel only, never to a ticket channel.
 
 Run with: python -m unittest discover -s tests -t .
 """
@@ -12,7 +12,7 @@ _TMP = tempfile.mkdtemp(prefix="zarbot-followup-")
 os.environ.setdefault("INVOICE_BOT_DATA", os.path.join(_TMP, "data.json"))
 
 import config  # noqa: E402
-from desk.sales import followup_ticket_channel, reminder_targets  # noqa: E402
+from desk.sales import reminder_targets  # noqa: E402
 
 
 class _Channel:
@@ -66,28 +66,24 @@ class FollowUpReminderTests(unittest.TestCase):
         """A row shaped like Database.deals_due_for_reminder()."""
         return {"id": 59, "ticket_channel_id": channel_id, "next_follow_up": "2026-12-07"}
 
-    def test_a_followup_ticket_gets_the_reminder(self):
-        self.assertEqual(reminder_targets(self.bot, self.deal(10)), [SALES, 10])
+    def test_a_followup_ticket_does_not_get_the_reminder(self):
+        self.assertEqual(reminder_targets(self.bot, self.deal(10)), [SALES])
 
     def test_a_billing_ticket_does_not_get_the_reminder(self):
-        self.assertIsNone(followup_ticket_channel(self.bot, self.deal(11)))
         self.assertEqual(reminder_targets(self.bot, self.deal(11)), [SALES])
 
     def test_a_closed_ticket_does_not_get_the_reminder(self):
         self.assertEqual(reminder_targets(self.bot, self.deal(12)), [SALES])
 
-    def test_a_thread_in_the_followup_category_gets_the_reminder(self):
-        self.assertEqual(reminder_targets(self.bot, self.deal(13)), [SALES, 13])
+    def test_a_thread_in_the_followup_category_does_not_get_the_reminder(self):
+        self.assertEqual(reminder_targets(self.bot, self.deal(13)), [SALES])
 
     def test_a_deal_without_a_ticket_only_posts_in_sales(self):
         self.assertEqual(reminder_targets(self.bot, {"id": 59, "ticket_channel_id": None}), [SALES])
 
-    def test_a_deleted_ticket_channel_is_skipped(self):
+    def test_a_deleted_ticket_channel_only_posts_in_sales(self):
         self.assertEqual(reminder_targets(self.bot, self.deal(999)), [SALES])
 
-    def test_no_followup_category_configured_means_no_ticket_post(self):
-        config.TICKET_GUILDS[1] = config.GuildTickets(guild_id=1, name="no follow up",
-                                                      categories={"billing": BILLING},
-                                                      department_roles={})
-        self.assertIsNone(followup_ticket_channel(self.bot, self.deal(10)))
-        self.assertEqual(reminder_targets(self.bot, self.deal(10)), [SALES])
+    def test_no_sales_channel_means_no_reminder(self):
+        config.SALES_CHANNEL_ID = 0
+        self.assertEqual(reminder_targets(self.bot, self.deal(10)), [])

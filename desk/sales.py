@@ -16,43 +16,11 @@ log = logging.getLogger("invoice-bot.sales")
 TicketChannel = Union[discord.TextChannel, discord.Thread]
 
 
-def channel_category_id(channel) -> Optional[int]:
-    """The category a channel sits in (threads read it from their parent channel)."""
-    category_id = getattr(channel, "category_id", None)
-    if category_id is None:
-        category_id = getattr(getattr(channel, "parent", None), "category_id", None)
-    return category_id
-
-
-def followup_ticket_channel(bot, deal: dict):
-    """The deal's linked ticket channel, only while that ticket is in the Follow Up category.
-
-    A follow-up reminder belongs to the Follow Up department: when the deal's
-    ticket sits in another category (Billing, Support, closed, ...) the reminder
-    must not be posted there.
-    """
-    channel_id = deal.get("ticket_channel_id")
-    if not channel_id:
-        return None
-    channel = bot.get_channel(channel_id)
-    if channel is None:
-        return None  # ticket channel deleted: nothing to post in
-    cfg = config.tickets_for(getattr(channel, "guild", None))
-    followup_id = (cfg.categories or {}).get("followup")
-    if not followup_id or channel_category_id(channel) != int(followup_id):
-        return None
-    return channel
-
-
 def reminder_targets(bot, deal: dict) -> list:
-    """Channels a follow-up reminder goes to: #sales, plus the Follow Up ticket if any."""
-    targets = []
-    if config.SALES_CHANNEL_ID:
-        targets.append(config.SALES_CHANNEL_ID)
-    channel = followup_ticket_channel(bot, deal)
-    if channel is not None:
-        targets.append(channel.id)
-    return list(dict.fromkeys(targets))
+    """Channels a follow-up reminder goes to: the sales channel only, never a ticket."""
+    if not config.SALES_CHANNEL_ID:
+        return []
+    return [config.SALES_CHANNEL_ID]
 
 
 @app_commands.guild_only()

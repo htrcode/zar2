@@ -195,8 +195,8 @@ moving the ticket between Discord categories never changes it.
 
 **Sales pipeline** (`/sales ...`): `pipeline`, `list`, `deal`, `ticket`, `add`, `stage`, `followup`, `note`, `won`, `lost`, `due`.
 Purchase / enquiry tickets create deals automatically; invoices move them to Quoted, full payment marks them Won.
-A due follow-up posts its reminder in `SALES_CHANNEL_ID`, and in the deal's ticket channel only while that ticket
-sits in the **Follow Up** category — tickets in any other category (or a closed one) are left alone.
+A due follow-up posts its reminder only in `SALES_CHANNEL_ID`. Ticket channels, in any category (including the
+**Follow Up** category) and closed ones, never get a reminder.
 
 **Announcements**
 

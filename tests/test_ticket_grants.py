@@ -46,11 +46,16 @@ class Chan(_Channel):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         self.perm_calls, self.sent, self.perm_error = [], [], None
+        self.overwrites = {}
 
     async def set_permissions(self, target, *, overwrite=None, reason=None):
         if self.perm_error:
             raise self.perm_error
         self.perm_calls.append((target, overwrite, reason))
+        if overwrite is None:
+            self.overwrites.pop(target, None)
+        else:
+            self.overwrites[target] = overwrite
 
     async def send(self, **kw):
         self.sent.append(kw)
@@ -208,6 +213,27 @@ class RevokeTests(Base):
     async def test_revoke_refuses_someone_who_was_not_granted(self):
         with self.assertRaisesRegex(ValueError, "not given access"):
             await self.revoke(self.outsider)
+        self.assertEqual(self.channel.perm_calls, [])
+
+    async def test_revoke_removes_access_given_by_hand_in_discord(self):
+        self.channel.overwrites[self.friend] = discord.PermissionOverwrite(view_channel=True)
+        updated, failed = await self.revoke()
+        self.assertEqual((updated, failed), (1, 0))
+        self.assertEqual(self.channel.perm_calls[-1][:2], (self.friend, None))
+        self.assertEqual(self.other.perm_calls, [])
+        self.assertNotIn(self.friend, self.channel.overwrites)
+
+    async def test_revoke_keeps_the_owner_and_added_members_own_tickets(self):
+        self.channel.overwrites[self.owner] = discord.PermissionOverwrite(view_channel=True)
+        with self.assertRaisesRegex(ValueError, "not given access"):
+            await self.revoke(self.owner)
+        self.assertEqual(self.channel.perm_calls, [])
+        self.assertIn(self.owner, self.channel.overwrites)
+
+    async def test_revoke_refuses_member_whose_access_comes_from_a_role(self):
+        role_staff = _Member(31, [self.billing_role])
+        with self.assertRaisesRegex(ValueError, "through their roles"):
+            await self.revoke(role_staff)
         self.assertEqual(self.channel.perm_calls, [])
 
     async def test_a_failed_revoke_keeps_the_grant_so_it_can_be_retried(self):

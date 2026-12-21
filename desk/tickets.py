@@ -898,16 +898,34 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             guild_id=guild.id)
         return updated, failed
 
+    @staticmethod
+    def _has_member_overwrite(channel, member) -> bool:
+        """True when the channel has a permission overwrite for this member (not for a role)."""
+        for target in (getattr(channel, "overwrites", None) or {}):
+            if getattr(target, "id", None) == member.id and hasattr(target, "display_name"):
+                return True
+        return False
+
     async def revoke_ticket_staff(self, guild: discord.Guild, member, actor) -> tuple[int, int]:
-        """Take back the access given with ``grant_ticket_staff``. Roles are never touched."""
+        """Remove one member's ticket access, however it was given. Roles are never touched.
+
+        A member recorded with ``grant_ticket_staff`` is forgotten in the database and every
+        ticket overwrite of theirs is removed. A member given access by hand in Discord has
+        those member overwrites removed too. Access that does not come from either source is
+        kept: the ticket owner keeps their channel, someone added with ``/ticket add`` keeps
+        that ticket, and staff roles are managed in Discord.
+        """
         if guild is None:
             raise ValueError("This can only be used inside a server.")
-        if member.id not in self.granted_staff_ids(guild):
-            raise ValueError(f"{member.mention} was not given access with `/ticket grant`, so there is nothing "
-                             "to take back. (Staff roles are managed in Discord.)")
+        cfg = config.tickets_for(guild)
+        if cfg.is_ticket_staff(member):
+            raise ValueError(f"{member.mention} has ticket access through their roles, not through "
+                             "`/ticket grant`, so there is nothing to take back here. "
+                             "Remove their staff role in Discord instead.")
+        recorded = member.id in self.granted_staff_ids(guild)
         updated = failed = 0
         rows = await self._server_ticket_rows(guild, open_only=False)
-        # Access that does not come from this grant must survive the revoke: the ticket owner
+        # Access that does not come from a grant must survive the revoke: the ticket owner
         # keeps their channel, and someone added with /ticket add keeps the ticket they were added to.
         added_to = {r["ticket_id"] for r in await self.bot.db.fetchall(
             "SELECT ticket_id FROM ticket_members WHERE user_id=?", (member.id,))}
@@ -916,6 +934,11 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             if channel is None:
                 continue  # deleted, or the bot cannot see it any more
             keep = (row["client_discord_id"] == member.id or row["id"] in added_to)
+            if not recorded:
+                # No grant to take back: only clean up overwrites set by hand, never the
+                # owner's or a /ticket add member's own access.
+                if keep or not self._has_member_overwrite(channel, member):
+                    continue
             try:
                 await channel.set_permissions(
                     member, overwrite=self._member_overwrite(row["status"] == "closed") if keep else None,
@@ -926,13 +949,18 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             except discord.HTTPException:
                 failed += 1
                 log.warning("Could not remove %s from ticket %s", member.id, row["id"], exc_info=True)
+        if not recorded and not updated and not failed:
+            raise ValueError(f"{member.mention} was not given access with `/ticket grant` and has no "
+                             "ticket permissions set by the bot, so there is nothing to take back. "
+                             "(Staff roles are managed in Discord.)")
         if failed:
             # Their access stays recorded, so /ticket revoke can simply be run again.
             raise ValueError(f"{member.mention} is still recorded as ticket staff: {failed} ticket "
                              "channel(s) could not be updated (see the bot log). Nothing was taken back; "
                              "try again in a moment.")
-        await self.bot.db.remove_ticket_staff_user(actor.id, guild.id, member.id)
-        self._remember_grant(guild.id, member.id, present=False)
+        if recorded:
+            await self.bot.db.remove_ticket_staff_user(actor.id, guild.id, member.id)
+            self._remember_grant(guild.id, member.id, present=False)
         await self._log(
             "Ticket access revoked",
             "\n".join([ui._field("Member", member.mention),
@@ -1424,7 +1452,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                      "Run `/ticket sync all_tickets:True` to try them again.")
         await ui.say(interaction, text)
 
-    @app_commands.command(name="revoke", description="Take back ticket access given with /ticket grant")
+    @app_commands.command(name="revoke", description="Remove a member's ticket access (granted with /ticket grant or by hand)")
     @app_commands.describe(member="The member whose ticket access should be removed")
     async def revoke_cmd(self, interaction: discord.Interaction, member: discord.Member):
         cfg = config.tickets_for(interaction.guild)

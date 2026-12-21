@@ -84,6 +84,10 @@ class _Guild:
     def get_role(self, role_id):
         return self._roles.get(role_id)
 
+    @property
+    def channels(self):
+        return list(self._channels.values())
+
     def get_channel(self, channel_id):
         return self._channels.get(channel_id)
 

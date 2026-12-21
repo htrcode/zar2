@@ -89,9 +89,13 @@ role — see and manage **every** ticket in the server, use `/ticket grant membe
 * they get access to every open ticket channel that already exists, including other departments',
 * every new ticket includes them automatically, and their access survives close, reopen and Move,
 * the grant is saved in `data/bot.db`, so it is still there after a restart,
-* `/ticket revoke member:@name` takes it back (all their ticket channels are cleaned too). It also
-  removes ticket permissions that were given to that member by hand in Discord; access that comes
-  from a staff role is managed in Discord, not by the bot.
+* `/ticket revoke member:@name` takes it back for every ticket channel of the server: saved and
+  closed tickets, old ticket channels in the ticket categories that are missing from the database,
+  and overwrites set by hand on the member or on the ticket categories. Those channels get an
+  explicit deny for the member, so the access is gone even when a role would still allow it, and
+  new tickets deny them too (until `/ticket grant` is used again). The member keeps a ticket they
+  own as the client or were added to with `/ticket add`; staff roles themselves are managed in
+  Discord, not by the bot.
 
 Only an administrator or one of the server's own ticket staff can grant or revoke, and a granted
 member cannot grant access to anyone else. This is per server: a grant never reaches another

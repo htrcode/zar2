@@ -98,10 +98,12 @@ class Base(_Departments, unittest.IsolatedAsyncioTestCase):
         for member in (self.owner, self.friend, self.outsider, self.staff):
             self.guild.members[member.id] = member
         self.channels = {self.channel.id: self.channel, self.other.id: self.other}
+        self.guild._channels.update(self.channels)
         self.service = Tickets.__new__(Tickets)
         self.service.bot = types.SimpleNamespace(db=self.db, get_channel=self.channels.get)
         self.service._moving, self.service._moved = set(), {}
         self.service._staff_users = {}
+        self.service._blocked_users = {}
         self.service.request_refresh = lambda ticket_id: None
         self.service._log = mock.AsyncMock()
         self.service.save_transcript = mock.AsyncMock(return_value=None)
@@ -205,9 +207,14 @@ class RevokeTests(Base):
         updated, failed = await self.revoke()
         self.assertEqual((updated, failed), (2, 0))       # closed tickets are cleaned too
         for channel in (self.channel, self.other):
-            self.assertEqual(channel.perm_calls[-1], (self.friend, None, channel.perm_calls[-1][2]))
+            target, overwrite, _ = channel.perm_calls[-1]
+            self.assertIs(target, self.friend)
+            self.assertFalse(overwrite.view_channel)      # explicit deny: a role cannot let them in
+            self.assertFalse(overwrite.send_messages)
         self.assertEqual(await self.db.ticket_staff_users(1), [])
         self.assertEqual(self.service.granted_staff_ids(self.guild), set())
+        self.assertEqual(self.service.blocked_user_ids(self.guild), {22})
+        self.assertEqual(await self.db.ticket_blocked_users(1), [22])
         self.assertIn("ticket.staff_revoke", [a["action"] for a in await self.db.recent_audit(20)])
 
     async def test_revoke_refuses_someone_who_was_not_granted(self):
@@ -259,10 +266,62 @@ class RevokeTests(Base):
     async def test_a_missing_channel_or_overwrite_is_not_an_error(self):
         await self.grant()
         self.channels.pop(self.other.id)          # channel deleted: skipped
+        self.guild._channels.pop(self.other.id)
         self.channel.perm_error = http_error(discord.NotFound, 404)  # overwrite already gone
         updated, failed = await self.revoke()
         self.assertEqual((updated, failed), (1, 0))
         self.assertEqual(await self.db.ticket_staff_users(1), [])
+
+    async def test_revoke_also_blocks_old_ticket_channels_missing_from_the_database(self):
+        old = Chan(channel_id=777, category=self.billing_cat, name="ticket-0037")
+        self.channels[old.id], self.guild._channels[old.id] = old, old
+        await self.grant()
+        self.assertTrue(old.overwrites[self.friend].view_channel)   # grant reaches old channels too
+        updated, failed = await self.revoke()
+        self.assertEqual(failed, 0)
+        self.assertFalse(old.overwrites[self.friend].view_channel)
+        self.assertFalse(old.overwrites[self.friend].send_messages)
+
+    async def test_revoke_keeps_a_granted_members_own_ticket(self):
+        own = Chan(channel_id=888, category=self.billing_cat, name="ticket-0003")
+        self.channels[own.id], self.guild._channels[own.id] = own, own
+        await self.db.create_ticket(22, subject="Mine", kind="support", priority="normal",
+                                    client_discord_id=22, client_name="Dan",
+                                    channel_id=own.id, guild_id=1)
+        await self.grant()
+        await self.revoke()
+        self.assertTrue(own.overwrites[self.friend].view_channel)
+
+    async def test_a_new_ticket_denies_a_revoked_member_even_with_a_role(self):
+        await self.grant()
+        await self.revoke()
+        opened = Tickets._overwrites(
+            self.guild, 7, department="billing",
+            staff_user_ids=self.service.granted_staff_ids(self.guild),
+            blocked_user_ids=self.service.blocked_user_ids(self.guild))
+        denied = self.overwrite_for(opened, 22)
+        self.assertFalse(denied.view_channel)
+        self.assertFalse(denied.send_messages)
+
+    async def test_grant_after_revoke_gives_access_again_and_lifts_the_block(self):
+        await self.grant()
+        await self.revoke()
+        updated, failed = await self.grant()
+        self.assertEqual(failed, 0)
+        self.assertEqual(self.service.blocked_user_ids(self.guild), set())
+        self.assertEqual(await self.db.ticket_blocked_users(1), [])
+        self.assertTrue(self.channel.overwrites[self.friend].view_channel)
+        self.assertTrue(self.channel.overwrites[self.friend].send_messages)
+
+    async def test_a_block_loads_again_after_a_restart(self):
+        await self.grant()
+        await self.revoke()
+        fresh = Tickets.__new__(Tickets)
+        fresh.bot = types.SimpleNamespace(db=self.db, get_channel=self.channels.get)
+        fresh._staff_users = {}
+        await fresh._load_staff_users()
+        self.assertEqual(fresh.blocked_user_ids(self.guild), {22})
+        self.assertEqual(fresh.granted_staff_ids(self.guild), set())
 
 
 class RebuildTests(Base):
@@ -294,7 +353,9 @@ class RebuildTests(Base):
         await self.grant()
         await self.revoke()
         await self.service.close_ticket(self.guild, self.ticket_id, self.staff, "done")
-        self.assertNotIn(22, [getattr(t, "id", None) for t in self.channel.edits[-1]["overwrites"]])
+        closed = self.overwrite_for(self.channel.edits[-1]["overwrites"], 22)
+        self.assertFalse(closed.view_channel)
+        self.assertFalse(closed.send_messages)
 
 
 class CommandTests(Base):

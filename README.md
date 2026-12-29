@@ -154,6 +154,16 @@ server (guild) id:
   breaks) and `panel_button` in that server's block. To post a one-off version without
   touching the file, pass them to the command: `/ticket panel title:… description:… button:…`
   — it still only posts in the server the command runs in.
+* **New ticket dashboard** (`/ticketpanel post`, `/ticketpanel refresh`, `/ticketpanel setup`): a
+  second panel with a banner, a category menu (Host Purchase, Technical Support, General Support,
+  Free Servers), the live ticket overview (Open / In Progress / Closed 24h) and link buttons. It is
+  added next to the old panel — the old `/ticket panel` and all old commands keep working. Picking a
+  category opens a ticket in the department mapped to that option (`dashboard.categories` in
+  `ticket_guilds.json`; defaults: billing, support, tickets, free), and the ticket channel gets the
+  same dashboard as every other ticket (Claim, Move, Close, ...). Link buttons come from
+  `dashboard.links`; a link without an http(s) url is hidden. The overview counts refresh by
+  themselves when a ticket opens, closes, reopens or is deleted, and `/ticketpanel refresh` updates
+  every posted dashboard at once.
 * Existing tickets are attached to their server on the first start (`guild_id`), numbered
   per server, and their history/notes/audit lines record that server too. The database is
   migrated in place (new `guild_id` / `guild_seq` columns); nothing is deleted or renumbered
@@ -186,6 +196,7 @@ server (guild) id:
 Itemised item line: `name | quantity | unit price | type=VPS; server=Hector-VPS-12; node=Ryzen; plan=4GB; id=HX-1122; link=https://...`
 
 **Tickets** (`/ticket ...`): `open`, `panel`, `setup`, `sync`, `info`, `list`, `claim`, `add`, `remove`, `grant`, `revoke`, `assign`, `note`, `priority`, `company`, `close`, `reopen`, `transcript`, `dashboard`.
+**New ticket dashboard** (`/ticketpanel ...`): `post`, `refresh`, `setup`.
 All of them use the ticket setup of the server the command runs in (`ticket_guilds.json`, or the flat `TICKET_*` settings when that file is absent).
 Panels have buttons: Claim, Create Invoice, Linked Ticket, Add Note, Transcript, Sales, Close/Reopen and Move.
 The dashboard shows the category, subject, client, status, priority and history — not the ticket type, the

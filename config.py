@@ -329,6 +329,129 @@ def _first_id(value) -> Optional[int]:
 
 
 @dataclass(frozen=True)
+class TicketDashboardCategory:
+    """One option of the new ticket dashboard's category picker."""
+
+    key: str
+    label: str
+    description: str
+    emoji: str
+    department: str
+    kind: str = "support"
+
+
+@dataclass(frozen=True)
+class TicketDashboardLink:
+    """One link button under the new ticket dashboard."""
+
+    key: str
+    label: str
+    url: str
+    emoji: str = ""
+
+
+TICKET_DASHBOARD_HEADING = "Select a Ticket Category"
+TICKET_DASHBOARD_HINT = "Choose the option that best fits your request."
+TICKET_DASHBOARD_BRAND = "HectorHosting"
+TICKET_DASHBOARD_TAGLINE = "SUPPORT CENTER"
+TICKET_DASHBOARD_BANNER = "assets/ticket_dashboard_banner.png"
+TICKET_DASHBOARD_CATEGORIES = (
+    TicketDashboardCategory("host_purchase", "Host Purchase", "Buy new servers and hosting plans",
+                            "🛒", "billing", "purchase"),
+    TicketDashboardCategory("technical_support", "Technical Support",
+                            "Server issues, errors & troubleshooting", "🛠️", "support", "support"),
+    TicketDashboardCategory("general_support", "General Support",
+                            "General queries, account & assistance", "📦", "tickets", "support"),
+    TicketDashboardCategory("free_servers", "Free Servers",
+                            "Claim, manage or request free servers", "🎁", "free", "support"),
+)
+TICKET_DASHBOARD_LINKS = (
+    TicketDashboardLink("client_panel", "Client Panel", "", "🖥️"),
+    TicketDashboardLink("free_panel", "Free Panel", "", "🖥️"),
+    TicketDashboardLink("website", "Website", "", "🌐"),
+    TicketDashboardLink("status", "Status", "", "📈"),
+    TicketDashboardLink("faq", "FAQ", "", "📖"),
+)
+_TICKET_KINDS = ("purchase", "enquiry", "support")
+
+
+def _dashboard_asset(value) -> str:
+    """Path of the dashboard banner: the configured file, else the bundled one."""
+    for candidate in (str(value or "").strip(), TICKET_DASHBOARD_BANNER):
+        if not candidate:
+            continue
+        path = Path(candidate)
+        path = path if path.is_absolute() else BASE_DIR / path
+        if path.exists():
+            return str(path)
+    return ""
+
+
+def _dashboard_settings(raw) -> dict:
+    """The ``dashboard`` block of a server: wording, categories and link buttons."""
+    raw = raw if isinstance(raw, dict) else {}
+    defaults = {c.key: c for c in TICKET_DASHBOARD_CATEGORIES}
+    overrides = raw.get("categories")
+    categories: List[TicketDashboardCategory] = []
+    if isinstance(overrides, dict) and overrides:
+        for key, value in overrides.items():
+            key = str(key).strip().lower()[:40]
+            if not key or key.startswith("_"):
+                continue  # comment
+            base = defaults.get(key)
+            if isinstance(value, str):
+                value = {"department": value}
+            if not isinstance(value, dict):
+                continue
+            if base is None and not value.get("label"):
+                continue  # a new option needs its own label
+            department = str(value.get("department") or (base.department if base else "tickets"))
+            kind = str(value.get("kind") or (base.kind if base else "support")).strip().lower()
+            categories.append(TicketDashboardCategory(
+                key=key,
+                label=str(value.get("label") or (base.label if base else key.title()))[:80],
+                description=str(value.get("description") or (base.description if base else ""))[:100],
+                emoji=str(value.get("emoji") or (base.emoji if base else ""))[:64],
+                department=department.strip().lower() or "tickets",
+                kind=kind if kind in _TICKET_KINDS else "support",
+            ))
+    if not categories:
+        categories = list(TICKET_DASHBOARD_CATEGORIES)
+    link_defaults = {link.key: link for link in TICKET_DASHBOARD_LINKS}
+    raw_links = raw.get("links")
+    links: List[TicketDashboardLink] = []
+    if isinstance(raw_links, dict):
+        for key, value in raw_links.items():
+            key = str(key).strip().lower()[:40]
+            if not key or key.startswith("_"):
+                continue
+            base = link_defaults.get(key) or TicketDashboardLink(key, key.replace("_", " ").title(), "")
+            if isinstance(value, str):
+                value = {"url": value}
+            if not isinstance(value, dict):
+                continue
+            url = str(value.get("url") or "").strip()
+            links.append(TicketDashboardLink(
+                key=key,
+                label=str(value.get("label") or base.label)[:80],
+                url=url if url.startswith(("http://", "https://")) else "",
+                emoji=str(value.get("emoji") if value.get("emoji") is not None else base.emoji)[:64],
+            ))
+    else:
+        links = list(TICKET_DASHBOARD_LINKS)
+    return {
+        "dashboard_channel_id": _first_id(raw.get("channel_id")),
+        "dashboard_banner": _dashboard_asset(raw.get("banner")),
+        "dashboard_brand": str(raw.get("brand") or TICKET_DASHBOARD_BRAND)[:80],
+        "dashboard_tagline": str(raw.get("tagline") or TICKET_DASHBOARD_TAGLINE)[:80],
+        "dashboard_heading": str(raw.get("heading") or TICKET_DASHBOARD_HEADING)[:120],
+        "dashboard_hint": str(raw.get("hint") or TICKET_DASHBOARD_HINT)[:200],
+        "dashboard_categories": tuple(categories[:25]),
+        "dashboard_links": tuple(links[:5]),
+    }
+
+
+@dataclass(frozen=True)
 class GuildTickets:
     """One server's ticket setup (categories, staff roles and channels).
 
@@ -349,6 +472,15 @@ class GuildTickets:
     panel_title: str = TICKET_PANEL_TITLE
     panel_description: str = TICKET_PANEL_DESCRIPTION
     panel_button: str = TICKET_PANEL_BUTTON
+    # New ticket dashboard (the banner panel with the category picker).
+    dashboard_channel_id: Optional[int] = None
+    dashboard_banner: str = ""
+    dashboard_brand: str = TICKET_DASHBOARD_BRAND
+    dashboard_tagline: str = TICKET_DASHBOARD_TAGLINE
+    dashboard_heading: str = TICKET_DASHBOARD_HEADING
+    dashboard_hint: str = TICKET_DASHBOARD_HINT
+    dashboard_categories: tuple = TICKET_DASHBOARD_CATEGORIES
+    dashboard_links: tuple = TICKET_DASHBOARD_LINKS
     prefix: str = "ticket"
     closed_prefix: str = "closed"
     stale_days: int = 3
@@ -381,6 +513,14 @@ class GuildTickets:
 
     def roles(self, key) -> List[int]:
         return list(self.department_roles.get(str(key or "").strip().lower(), ()))
+
+    def dashboard_category(self, key) -> Optional[TicketDashboardCategory]:
+        """The new dashboard's option for ``key`` (chosen in its category menu)."""
+        key = str(key or "").strip().lower()
+        for category in self.dashboard_categories:
+            if category.key == key:
+                return category
+        return None
 
     def category_hint(self, key) -> str:
         """Where this server configures a category, for error messages."""
@@ -436,6 +576,7 @@ def _flat_tickets(guild_id: Optional[int]) -> GuildTickets:
         panel_title=TICKET_PANEL_TITLE,
         panel_description=TICKET_PANEL_DESCRIPTION,
         panel_button=TICKET_PANEL_BUTTON,
+        **_dashboard_settings({}),
         prefix=TICKET_PREFIX,
         closed_prefix=TICKET_CLOSED_PREFIX,
         stale_days=TICKET_STALE_DAYS,
@@ -481,6 +622,7 @@ def _parse_guild_tickets(guild_id: int, raw: dict) -> GuildTickets:
         panel_title=str(raw.get("panel_title") or TICKET_PANEL_TITLE)[:256],
         panel_description=str(raw.get("panel_description") or TICKET_PANEL_DESCRIPTION)[:3500],
         panel_button=str(raw.get("panel_button") or TICKET_PANEL_BUTTON)[:80],
+        **_dashboard_settings(raw.get("dashboard")),
         prefix=str(raw.get("prefix") or TICKET_PREFIX)[:20],
         closed_prefix=str(raw.get("closed_prefix") or TICKET_CLOSED_PREFIX)[:20],
         stale_days=max(stale_days, 1),

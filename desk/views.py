@@ -7,6 +7,7 @@ button rows at the bottom. No accent colour strips, no plain-text replies.
 import asyncio
 import io
 import logging
+import os
 
 import discord
 
@@ -877,6 +878,106 @@ class TicketOpenPanelView(discord.ui.LayoutView):
             await interaction.response.defer(ephemeral=True, thinking=True)
             await service.open_ticket(interaction, client=interaction.user, kind="purchase",
                                       subject=f"Ticket by {interaction.user.display_name}")
+        finally:
+            service.end_create(interaction.user.id)
+
+
+TICKET_DASHBOARD_BANNER_NAME = "ticket_dashboard_banner.png"
+
+
+class TicketDashboardView(discord.ui.LayoutView):
+    """The new ticket dashboard: banner, category picker, live ticket overview and links.
+
+    The old :class:`TicketOpenPanelView` stays as it is; this view is posted with the new
+    ``/ticketpanel`` commands. Choosing a category opens a ticket in the department that
+    option is mapped to (``dashboard.categories`` in ``ticket_guilds.json``). The ticket
+    channel itself gets the same dashboard as before, so claim, move, close and the rest
+    keep working exactly like they do for old tickets.
+    """
+
+    BANNER_NAME = TICKET_DASHBOARD_BANNER_NAME
+
+    def __init__(self, bot, cfg=None, overview: dict | None = None):
+        super().__init__(timeout=None)
+        self.bot = bot
+        self.cfg = cfg or config.tickets_for(None)
+        overview = overview or {}
+        items: list[discord.ui.Item] = []
+        if getattr(self.cfg, "dashboard_banner", ""):
+            items.append(discord.ui.MediaGallery(
+                discord.MediaGalleryItem(f"attachment://{self.BANNER_NAME}")))
+        brand = getattr(self.cfg, "dashboard_brand", "") or ""
+        tagline = getattr(self.cfg, "dashboard_tagline", "") or ""
+        if brand:
+            heading = f"## {discord.utils.escape_markdown(brand)}"
+            if tagline:
+                heading += f"\n-# {discord.utils.escape_markdown(tagline)}"
+            items.append(discord.ui.TextDisplay(heading))
+
+        title = getattr(self.cfg, "dashboard_heading", "") or config.TICKET_DASHBOARD_HEADING
+        hint = getattr(self.cfg, "dashboard_hint", "") or ""
+        items.append(discord.ui.Separator())
+        items.append(discord.ui.TextDisplay(f"**{discord.utils.escape_markdown(title)}**"))
+        if hint:
+            items.append(discord.ui.TextDisplay(f"> ℹ️ {discord.utils.escape_markdown(hint)}"))
+
+        options = []
+        for category in getattr(self.cfg, "dashboard_categories", ()) or ():
+            options.append(discord.SelectOption(
+                label=category.label[:100], value=category.key,
+                description=(category.description or None), emoji=(category.emoji or None)))
+        if options:
+            self.category_select = discord.ui.Select(
+                custom_id="tdash:category", placeholder=title[:150],
+                min_values=1, max_values=1, options=options[:25])
+            self.category_select.callback = self.on_category
+            items.append(discord.ui.ActionRow(self.category_select))
+
+        items.append(discord.ui.Separator())
+        items.append(discord.ui.TextDisplay("**Ticket Overview**\n-# Current ticket status"))
+        items.append(discord.ui.TextDisplay(
+            f"🟢 Open: **{int(overview.get('open', 0))}**   "
+            f"🟡 In Progress: **{int(overview.get('in_progress', 0))}**   "
+            f"⚪ Closed (24h): **{int(overview.get('closed_24h', 0))}**"))
+
+        links = []
+        for link in getattr(self.cfg, "dashboard_links", ()) or ():
+            if not link.url:
+                continue
+            links.append(discord.ui.Button(
+                label=link.label[:80], url=link.url, emoji=(link.emoji or None),
+                style=discord.ButtonStyle.link))
+        if links:
+            items.append(discord.ui.ActionRow(*links[:5]))
+        self.add_item(discord.ui.Container(*items))
+
+    def banner_file(self) -> discord.File | None:
+        """The banner to attach with this view (``None`` when the banner file is missing)."""
+        banner = getattr(self.cfg, "dashboard_banner", "")
+        if banner and os.path.exists(banner):
+            return discord.File(banner, filename=self.BANNER_NAME)
+        return None
+
+    async def on_category(self, interaction: discord.Interaction):
+        """The member picked a category: open a ticket in that option's department."""
+        service = getattr(interaction.client, "tickets", None) or getattr(self.bot, "tickets", None)
+        if not service:
+            return await ui.say(interaction, "ℹ️ Ticket system is still starting up.")
+        cfg = config.tickets_for(interaction.guild)
+        try:
+            key = (interaction.data.get("values") or [""])[0]
+        except (AttributeError, IndexError, KeyError, TypeError):
+            key = ""
+        option = cfg.dashboard_category(key)
+        if option is None:
+            return await ui.say(interaction, "❌ That ticket category is not available in this server.")
+        if not service.begin_create(interaction.user.id):  # double click
+            return await ui.say(interaction, "⏳ Your ticket is already being created.")
+        try:
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            subject = f"{option.label} · {interaction.user.display_name}"[:120]
+            await service.open_ticket(interaction, client=interaction.user, kind=option.kind,
+                                      subject=subject, department=option.department)
         finally:
             service.end_create(interaction.user.id)
 

@@ -16,7 +16,8 @@ import ui
 from desk.database import ticket_number
 from desk.utils import (TICKET_KINDS, TICKET_PRIORITIES, company_choices, days_since, fmt, is_staff,
                    is_ticket_staff, now_iso, safe_channel_name, staff_interaction_check, to_cents)
-from desk.views import DeleteTicketModal, TicketOpenPanelView, build_ticket_view, simple_card
+from desk.views import (DeleteTicketModal, TicketDashboardView, TicketOpenPanelView, build_ticket_view,
+                        simple_card)
 
 log = logging.getLogger("invoice-bot.tickets")
 
@@ -49,6 +50,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         self._upgraded = False             # the start-up dashboard refresh has run
         self._staff_users: dict[int, set[int]] = {}   # server id -> members given access with /ticket grant
         self._blocked_users: dict[int, set[int]] = {}   # server id -> members blocked with /ticket revoke
+        self._dashboard_pending: set[int] = set()       # servers with a dashboard refresh already queued
         self.stale_digest.start()
 
     async def cog_load(self):
@@ -59,6 +61,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                         "(TICKET_CATEGORY_ID) or the server root.")
         # Re-attach button handlers so panels keep working after a restart.
         self.bot.add_view(TicketOpenPanelView(self.bot))
+        self.bot.add_view(TicketDashboardView(self.bot))
         rows = await self.bot.db.fetchall("SELECT id FROM tickets ORDER BY id DESC LIMIT 300")
         for row in rows:
             view = await build_ticket_view(self.bot, row["id"])
@@ -464,6 +467,87 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                 log.warning("Could not update the dashboard of ticket %s", ticket_id, exc_info=True)
                 return False
 
+    # ------------------------------------------------------------------ new ticket dashboard
+    def request_dashboard_refresh(self, guild):
+        """Queue ONE refresh of this server's new ticket dashboards (overview counts)."""
+        guild_id = self._guild_id(guild)
+        if guild_id is None or guild_id in getattr(self, "_dashboard_pending", set()):
+            return
+        if not hasattr(self, "_dashboard_pending"):
+            self._dashboard_pending = set()
+        self._dashboard_pending.add(guild_id)
+        tasks = getattr(self, "_tasks", None)
+        if tasks is None:
+            tasks = self._tasks = set()
+        task = asyncio.create_task(self._refresh_dashboards_later(guild_id))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    async def _refresh_dashboards_later(self, guild_id: int):
+        try:
+            await asyncio.sleep(1.5)
+            self._dashboard_pending.discard(guild_id)
+            getter = getattr(self.bot, "get_guild", None)
+            guild = getter(guild_id) if getter else None
+            if guild is not None:
+                await self.refresh_dashboards(guild)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Could not refresh the ticket dashboards of server %s", guild_id)
+        finally:
+            self._dashboard_pending.discard(guild_id)
+
+    async def refresh_dashboards(self, guild: discord.Guild) -> tuple[int, int]:
+        """Edit every posted new ticket dashboard of this server with fresh overview counts.
+
+        A dashboard whose message or channel was deleted is forgotten. Returns
+        (dashboards updated, dashboards that could not be updated).
+        """
+        cfg = config.tickets_for(guild)
+        overview = await self.bot.db.ticket_overview(guild.id)
+        updated = failed = 0
+        for row in await self.bot.db.ticket_dashboards(guild.id):
+            channel = self.bot.get_channel(row["channel_id"])
+            if channel is None:
+                fetch = getattr(self.bot, "fetch_channel", None)
+                if fetch is not None:
+                    try:
+                        channel = await fetch(row["channel_id"])
+                    except (discord.HTTPException, TypeError):
+                        channel = None
+            if channel is None:
+                continue  # the channel is gone: nothing to edit
+            view = TicketDashboardView(self.bot, cfg, overview)
+            try:
+                message = channel.get_partial_message(row["message_id"])
+                banner = view.banner_file()
+                if banner is not None:
+                    await message.edit(view=view, attachments=[banner])
+                else:
+                    await message.edit(view=view)
+                updated += 1
+            except discord.NotFound:
+                await self.bot.db.remove_ticket_dashboard(row["id"])
+            except discord.HTTPException:
+                failed += 1
+                log.warning("Could not refresh the ticket dashboard %s in channel %s",
+                            row["message_id"], row["channel_id"], exc_info=True)
+        return updated, failed
+
+    async def post_dashboard(self, guild: discord.Guild, channel, actor, cfg=None) -> int:
+        """Post the new ticket dashboard in ``channel`` and remember it for refreshes."""
+        cfg = cfg or config.tickets_for(guild)
+        overview = await self.bot.db.ticket_overview(guild.id)
+        view = TicketDashboardView(self.bot, cfg, overview)
+        kwargs = {"view": view}
+        banner = view.banner_file()
+        if banner is not None:
+            kwargs["file"] = banner
+        message = await channel.send(**kwargs)
+        await self.bot.db.add_ticket_dashboard(getattr(actor, "id", 0) or 0, guild.id, channel.id, message.id)
+        return message.id
+
     @commands.Cog.listener()
     async def on_guild_channel_update(self, before, after):
         """Moved or renamed by hand (or by us): the dashboard shows the category."""
@@ -621,6 +705,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             await self.refresh_dashboard(ticket_id, channel)  # posts the dashboard once and remembers it
         except discord.HTTPException:
             log.exception("Ticket %s created but the panel could not be posted", ticket_id)
+        self.request_dashboard_refresh(guild)  # the new dashboard's overview counts changed
         return ticket_id
 
     # ------------------------------------------------------------------ close / reopen
@@ -739,6 +824,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             except discord.HTTPException:
                 log.exception("Could not lock ticket channel %s", ticket_id)
         await self.bot.db.set_ticket_status(actor.id, ticket_id, "closed", reason, transcript)
+        self.request_dashboard_refresh(guild)
         await self._log(
             f"Ticket closed · {ticket_number(ticket_id)}",
             "\n".join([ui._field("Closed By", actor.mention),
@@ -780,6 +866,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             except discord.HTTPException:
                 log.exception("Could not reopen ticket channel %s", ticket_id)
         await self.bot.db.set_ticket_status(actor.id, ticket_id, "open")
+        self.request_dashboard_refresh(guild)
         await self._log(f"Ticket reopened · {ticket_number(ticket_id)}",
                         "\n".join([ui._field("Reopened By", actor.mention),
                                    ui._field("Client Name", ticket["client_name"])]), guild_id=guild.id)
@@ -1153,6 +1240,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         finally:
             self._deleting.discard(ticket_id)
             self._rendered.pop(ticket_id, None)
+        self.request_dashboard_refresh(guild)
         return await self.bot.db.get_ticket(ticket_id)
 
     # ------------------------------------------------------------------ access
@@ -1756,6 +1844,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                 return  # (a delete started with /ticket delete is recorded by delete_ticket itself)
             actor_id = self.bot.user.id if self.bot.user else 0
             await self.bot.db.set_ticket_status(actor_id, ticket["id"], "closed", "Channel deleted")
+            self.request_dashboard_refresh(channel.guild)
             await self._log(f"Ticket closed · {ticket_number(ticket['id'])}",
                             "The ticket channel was deleted, so the ticket was marked closed.",
                             guild_id=ticket.get("guild_id") or getattr(channel.guild, "id", None))
@@ -1773,5 +1862,100 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             log.debug("Could not touch ticket activity", exc_info=True)
 
 
+class TicketPanel(commands.GroupCog, group_name="ticketpanel",
+                  group_description="Post and refresh the new ticket dashboard"):
+    """Commands for the new ticket dashboard (the banner panel with the category picker).
+
+    The old /ticket commands stay as they are. These commands post and refresh the new
+    dashboard; the tickets it opens use the same ticket dashboard as every other ticket.
+    """
+
+    def __init__(self, bot):
+        self.bot = bot
+        super().__init__()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        """Staff check: this server's ticket roles, granted members, then the global staff roles."""
+        service = getattr(self.bot, "tickets", None)
+        if service is not None and (service.is_ticket_staff_member(interaction.user, interaction.guild)
+                                    or is_staff(interaction.user)):
+            return True
+        if is_staff(interaction.user):
+            return True
+        return await staff_interaction_check(interaction)
+
+    @app_commands.command(name="post", description="Post the new ticket dashboard (banner, categories, overview, links)")
+    @app_commands.describe(channel="Where to post it (defaults to the dashboard or panel channel in ticket_guilds.json)")
+    async def post_cmd(self, interaction: discord.Interaction,
+                       channel: Optional[discord.TextChannel] = None):
+        guild = interaction.guild
+        service = getattr(self.bot, "tickets", None)
+        if guild is None or service is None:
+            return await ui.say(interaction, "ℹ️ Ticket system is still starting up.")
+        cfg = config.tickets_for(guild)
+        if not cfg.configured:
+            return await ui.say(interaction, service.unconfigured_message(guild, cfg))
+        target = channel or self.bot.get_channel(cfg.dashboard_channel_id or cfg.panel_channel_id or 0)
+        if target is None:
+            return await ui.say(interaction, "❌ Pick a channel for the dashboard, or set `dashboard.channel_id` "
+                                            f"for this server in `{cfg.source}`.")
+        if getattr(getattr(target, "guild", None), "id", guild.id) != guild.id:
+            return await ui.say(interaction, "❌ The ticket dashboard has to be posted in this server.")
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            await service.post_dashboard(guild, target, interaction.user, cfg)
+        except discord.HTTPException as e:
+            return await ui.say(interaction, f"❌ Could not post the ticket dashboard: {e}")
+        await ui.say(interaction, f"✅ New ticket dashboard posted in {target.mention}. "
+                                  "Run `/ticketpanel refresh` to update the overview counts later.")
+
+    @app_commands.command(name="refresh", description="Refresh the ticket overview counts on the new ticket dashboards")
+    async def refresh_cmd(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        service = getattr(self.bot, "tickets", None)
+        if guild is None or service is None:
+            return await ui.say(interaction, "ℹ️ Ticket system is still starting up.")
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        updated, failed = await service.refresh_dashboards(guild)
+        if not updated and not failed:
+            return await ui.say(interaction, "ℹ️ No new ticket dashboard is posted in this server yet. "
+                                            "Use `/ticketpanel post` first.")
+        text = f"🔄 Refreshed **{updated}** ticket dashboard(s)."
+        if failed:
+            text += f" ⚠️ {failed} could not be updated (see the bot log)."
+        await ui.say(interaction, text)
+
+    @app_commands.command(name="setup", description="Show the new ticket dashboard's categories, links and setup")
+    async def setup_cmd(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        if guild is None:
+            return await ui.say(interaction, "This can only be used inside a server.")
+        cfg = config.tickets_for(guild)
+        channel_id = cfg.dashboard_channel_id or cfg.panel_channel_id
+        where = f"<#{channel_id}>" if channel_id else "pick one with `/ticketpanel post channel:#...`"
+        lines = [ui._field("Server", f"{discord.utils.escape_markdown(guild.name)} `{guild.id}`"),
+                 ui._field("Config", f"`{cfg.source}`"),
+                 ui._field("Channel", where),
+                 ui._field("Banner", "bundled" if cfg.dashboard_banner else "**missing**"),
+                 "", "**Categories**"]
+        for option in cfg.dashboard_categories:
+            category_id = cfg.category_id(option.department)
+            state = (f"<#{category_id}>" if category_id
+                     else f"**not configured** (`{cfg.category_hint(option.department)}`)")
+            lines.append(f"• {option.emoji} **{option.label}** → {state} · {option.kind}")
+        lines += ["", "**Link buttons**"]
+        for link in cfg.dashboard_links:
+            lines.append(f"• {link.label}: {link.url if link.url else '*not set — hidden on the dashboard*'}")
+        if any(not link.url for link in cfg.dashboard_links):
+            lines.append(f"-# Add the missing URLs under `dashboard.links` in `{cfg.source}`, then "
+                         "run `/ticketpanel refresh`.")
+        posted = await self.bot.db.ticket_dashboards(guild.id)
+        lines += ["", ui._field("Posted dashboards", str(len(posted)))]
+        await interaction.response.send_message(
+            view=simple_card(f"New ticket dashboard · {guild.name[:50]}", "\n".join(lines)),
+            ephemeral=True)
+
+
 async def setup(bot):
     await bot.add_cog(Tickets(bot))
+    await bot.add_cog(TicketPanel(bot))

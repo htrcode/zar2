@@ -207,6 +207,16 @@ CREATE TABLE IF NOT EXISTS ticket_access_blocks (
     added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (guild_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS ticket_dashboards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (channel_id, message_id)
+);
 CREATE TABLE IF NOT EXISTS deals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ticket_id INTEGER REFERENCES tickets(id),
@@ -954,6 +964,51 @@ class Database:
         row = await self.fetchone(sql, params)
         stats = {k: (row[k] or 0) for k in ("open", "pending", "closed", "unclaimed")}
         return stats
+
+    async def ticket_overview(self, guild_id: int | None = None) -> dict:
+        """Counts for the new dashboard: open, in progress and closed in the last 24 hours."""
+        sql = """SELECT
+                   SUM(CASE WHEN status='open' AND claimed_by IS NULL THEN 1 ELSE 0 END) AS open,
+                   SUM(CASE WHEN status='pending' OR (status='open' AND claimed_by IS NOT NULL)
+                            THEN 1 ELSE 0 END) AS in_progress,
+                   SUM(CASE WHEN status='closed' AND closed_at IS NOT NULL
+                             AND datetime(closed_at) >= datetime('now', '-1 day')
+                            THEN 1 ELSE 0 END) AS closed_24h
+                 FROM tickets"""
+        params: tuple = ()
+        if guild_id:
+            sql += " WHERE guild_id=?"
+            params = (guild_id,)
+        row = await self.fetchone(sql, params)
+        return {key: (row[key] or 0) for key in ("open", "in_progress", "closed_24h")}
+
+    async def add_ticket_dashboard(self, actor_id: int, guild_id: int, channel_id: int,
+                                   message_id: int) -> int:
+        """Remember a posted ticket dashboard so it can be refreshed in place."""
+        async with self.lock:
+            cur = await self.conn.execute(
+                """INSERT INTO ticket_dashboards(guild_id, channel_id, message_id, created_by, updated_at)
+                   VALUES (?,?,?,?,CURRENT_TIMESTAMP)
+                   ON CONFLICT(channel_id, message_id) DO UPDATE SET
+                     updated_at=CURRENT_TIMESTAMP, created_by=excluded.created_by""",
+                (guild_id, channel_id, message_id, actor_id),
+            )
+            await self.conn.commit()
+            row = await self.fetchone(
+                "SELECT id FROM ticket_dashboards WHERE channel_id=? AND message_id=?",
+                (channel_id, message_id))
+            return row["id"] if row else cur.lastrowid
+
+    async def ticket_dashboards(self, guild_id: int) -> list[dict]:
+        """The ticket dashboards posted in this server (newest first)."""
+        rows = await self.fetchall(
+            "SELECT * FROM ticket_dashboards WHERE guild_id=? ORDER BY id DESC", (guild_id,))
+        return [dict(r) for r in rows]
+
+    async def remove_ticket_dashboard(self, dashboard_id: int) -> None:
+        async with self.lock:
+            await self.conn.execute("DELETE FROM ticket_dashboards WHERE id=?", (dashboard_id,))
+            await self.conn.commit()
 
     async def stale_tickets(self, days: int, guild_id: int | None = None):
         import datetime as _dt

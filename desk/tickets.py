@@ -1898,7 +1898,8 @@ class TicketPanel(commands.GroupCog, group_name="ticketpanel",
         lines = [ui._field("Server", f"{discord.utils.escape_markdown(guild.name)} `{guild.id}`"),
                  ui._field("Config", f"`{cfg.source}`"),
                  ui._field("Channel", where),
-                 ui._field("Banner", "bundled" if cfg.dashboard_banner else "**missing**"),
+                 ui._field("Banner", (cfg.dashboard_banner if cfg.dashboard_banner.startswith(("http://", "https://"))
+                                     else f"`{cfg.dashboard_banner}`") if cfg.dashboard_banner else "**missing**"),
                  "", "**Categories**"]
         for option in cfg.dashboard_categories:
             category_id = cfg.category_id(option.department)

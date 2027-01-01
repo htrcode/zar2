@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy this file to ticket_guilds.json and replace every value with the real id from YOUR server. Keys are Discord server (guild) ids. A server that is not listed here cannot open or manage tickets. Category keys: tickets, billing, support, partnership, recruitment, active, outdated, followup, free. The panel_* keys are the wording of that server's old public ticket panel (use \\n for line breaks). The dashboard block configures the new ticket dashboard (/ticketpanel post): channel_id, banner, brand, tagline, heading, hint, categories (option -> department and kind) and links (label + url). A link button without an http(s) url is shown disabled.",
+  "_comment": "Copy this file to ticket_guilds.json and replace every value with the real id from YOUR server. Keys are Discord server (guild) ids. A server that is not listed here cannot open or manage tickets. Category keys: tickets, billing, support, partnership, recruitment, active, outdated, followup, free. The panel_* keys are the wording of that server's old public ticket panel (use \\n for line breaks). The dashboard block configures the new ticket dashboard (/ticketpanel post): channel_id, banner (a local image file or an http(s) image URL; omit it for the bundled banner), brand, tagline, heading, hint, categories (label, description, emoji, department, kind) and links (label, url, emoji). Leave emoji out for no emoji. A link button without an http(s) url is shown disabled.",
   "000000000000000000": {
     "name": "First server",
     "panel_channel_id": 0,
@@ -39,21 +39,56 @@
     "dashboard": {
       "channel_id": 0,
       "brand": "HectorHosting",
-      "tagline": "SUPPORT CENTER",
+      "tagline": "GAME Servers | VPS | WEB Hosting | BOT Hosting.",
       "heading": "Select a Ticket Category",
       "hint": "Choose the option that best fits your request.",
       "categories": {
-        "host_purchase": {"label": "Host Purchase", "description": "Buy new servers and hosting plans", "emoji": "🛒", "department": "billing", "kind": "purchase"},
-        "technical_support": {"label": "Technical Support", "description": "Server issues, errors & troubleshooting", "emoji": "🛠️", "department": "support", "kind": "support"},
-        "general_support": {"label": "General Support", "description": "General queries, account & assistance", "emoji": "📦", "department": "tickets", "kind": "support"},
-        "free_servers": {"label": "Free Servers", "description": "Claim, manage or request free servers", "emoji": "🎁", "department": "free", "kind": "support"}
+        "host_purchase": {
+          "label": "Host Purchase",
+          "description": "Buy new servers and hosting plans",
+          "department": "billing",
+          "kind": "purchase"
+        },
+        "technical_support": {
+          "label": "Technical Support",
+          "description": "Server issues, errors & troubleshooting",
+          "department": "support",
+          "kind": "support"
+        },
+        "general_support": {
+          "label": "General Support",
+          "description": "General queries, account & assistance",
+          "department": "tickets",
+          "kind": "support"
+        },
+        "free_servers": {
+          "label": "Free Servers",
+          "description": "Claim, manage or request free servers",
+          "department": "free",
+          "kind": "support"
+        }
       },
       "links": {
-        "client_panel": {"label": "Client Panel", "url": "https://example.com/client-panel", "emoji": "🖥️"},
-        "free_panel": {"label": "Free Panel", "url": "https://example.com/free-panel", "emoji": "🖥️"},
-        "website": {"label": "Website", "url": "https://example.com", "emoji": "🌐"},
-        "status": {"label": "Status", "url": "https://example.com/status", "emoji": "📈"},
-        "faq": {"label": "FAQ", "url": "https://example.com/faq", "emoji": "📖"}
+        "client_panel": {
+          "label": "Client Panel",
+          "url": "https://example.com/client-panel"
+        },
+        "free_panel": {
+          "label": "Free Panel",
+          "url": "https://example.com/free-panel"
+        },
+        "website": {
+          "label": "Website",
+          "url": "https://example.com"
+        },
+        "status": {
+          "label": "Status",
+          "url": "https://example.com/status"
+        },
+        "faq": {
+          "label": "FAQ",
+          "url": "https://example.com/faq"
+        }
       }
     }
   },
@@ -63,8 +98,12 @@
     "panel_title": "Looking",
     "panel_description": "Open a ticket here and this server's team will help you.",
     "panel_button": "Open a ticket",
-    "staff_role_ids": [1306187155147849790],
-    "cross_department_role_ids": [1306187155147849790],
+    "staff_role_ids": [
+      1306187155147849790
+    ],
+    "cross_department_role_ids": [
+      1306187155147849790
+    ],
     "log_channel_id": 0,
     "closed_category_id": 0,
     "prefix": "ticket",
@@ -96,21 +135,56 @@
     "dashboard": {
       "channel_id": 1264973961670824100,
       "brand": "HectorHosting",
-      "tagline": "SUPPORT CENTER",
+      "tagline": "GAME Servers | VPS | WEB Hosting | BOT Hosting.",
       "heading": "Select a Ticket Category",
       "hint": "Choose the option that best fits your request.",
       "categories": {
-        "host_purchase": {"label": "Host Purchase", "description": "Buy new servers and hosting plans", "emoji": "🛒", "department": "billing", "kind": "purchase"},
-        "technical_support": {"label": "Technical Support", "description": "Server issues, errors & troubleshooting", "emoji": "🛠️", "department": "support", "kind": "support"},
-        "general_support": {"label": "General Support", "description": "General queries, account & assistance", "emoji": "📦", "department": "tickets", "kind": "support"},
-        "free_servers": {"label": "Free Servers", "description": "Claim, manage or request free servers", "emoji": "🎁", "department": "free", "kind": "support"}
+        "host_purchase": {
+          "label": "Host Purchase",
+          "description": "Buy new servers and hosting plans",
+          "department": "billing",
+          "kind": "purchase"
+        },
+        "technical_support": {
+          "label": "Technical Support",
+          "description": "Server issues, errors & troubleshooting",
+          "department": "support",
+          "kind": "support"
+        },
+        "general_support": {
+          "label": "General Support",
+          "description": "General queries, account & assistance",
+          "department": "tickets",
+          "kind": "support"
+        },
+        "free_servers": {
+          "label": "Free Servers",
+          "description": "Claim, manage or request free servers",
+          "department": "free",
+          "kind": "support"
+        }
       },
       "links": {
-        "client_panel": {"label": "Client Panel", "url": "", "emoji": "🖥️"},
-        "free_panel": {"label": "Free Panel", "url": "", "emoji": "🖥️"},
-        "website": {"label": "Website", "url": "", "emoji": "🌐"},
-        "status": {"label": "Status", "url": "", "emoji": "📈"},
-        "faq": {"label": "FAQ", "url": "", "emoji": "📖"}
+        "client_panel": {
+          "label": "Client Panel",
+          "url": ""
+        },
+        "free_panel": {
+          "label": "Free Panel",
+          "url": ""
+        },
+        "website": {
+          "label": "Website",
+          "url": ""
+        },
+        "status": {
+          "label": "Status",
+          "url": ""
+        },
+        "faq": {
+          "label": "FAQ",
+          "url": ""
+        }
       }
     }
   }

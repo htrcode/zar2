@@ -165,6 +165,11 @@ server (guild) id:
   ...). Buttons have no emoji. Link buttons come from `dashboard.links`; a link without an http(s)
   url is shown disabled until its URL is set. `/ticketpanel refresh` updates every posted dashboard
   with the current config at once.
+* **Dashboard banner, tagline and emojis**: set `dashboard.banner` in `ticket_guilds.json` to a local
+  image file or an `http(s)` image URL to use your own banner (omit it for the bundled
+  `assets/ticket_dashboard_banner.png`). The text under the server name is `dashboard.tagline`. Emojis
+  on the category options and link buttons are off by default; add `"emoji": "🛒"` to a category or
+  link to turn one on. Run `/ticketpanel refresh` after a change.
 * Existing tickets are attached to their server on the first start (`guild_id`), numbered
   per server, and their history/notes/audit lines record that server too. The database is
   migrated in place (new `guild_id` / `guild_seq` columns); nothing is deleted or renumbered

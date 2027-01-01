@@ -353,31 +353,34 @@ class TicketDashboardLink:
 TICKET_DASHBOARD_HEADING = "Select a Ticket Category"
 TICKET_DASHBOARD_HINT = "Choose the option that best fits your request."
 TICKET_DASHBOARD_BRAND = "HectorHosting"
-TICKET_DASHBOARD_TAGLINE = "SUPPORT CENTER"
+TICKET_DASHBOARD_TAGLINE = "GAME Servers | VPS | WEB Hosting | BOT Hosting."
 TICKET_DASHBOARD_BANNER = "assets/ticket_dashboard_banner.png"
 TICKET_DASHBOARD_CATEGORIES = (
     TicketDashboardCategory("host_purchase", "Host Purchase", "Buy new servers and hosting plans",
-                            "🛒", "billing", "purchase"),
+                            "", "billing", "purchase"),
     TicketDashboardCategory("technical_support", "Technical Support",
-                            "Server issues, errors & troubleshooting", "🛠️", "support", "support"),
+                            "Server issues, errors & troubleshooting", "", "support", "support"),
     TicketDashboardCategory("general_support", "General Support",
-                            "General queries, account & assistance", "📦", "tickets", "support"),
+                            "General queries, account & assistance", "", "tickets", "support"),
     TicketDashboardCategory("free_servers", "Free Servers",
-                            "Claim, manage or request free servers", "🎁", "free", "support"),
+                            "Claim, manage or request free servers", "", "free", "support"),
 )
 TICKET_DASHBOARD_LINKS = (
-    TicketDashboardLink("client_panel", "Client Panel", "", "🖥️"),
-    TicketDashboardLink("free_panel", "Free Panel", "", "🖥️"),
-    TicketDashboardLink("website", "Website", "", "🌐"),
-    TicketDashboardLink("status", "Status", "", "📈"),
-    TicketDashboardLink("faq", "FAQ", "", "📖"),
+    TicketDashboardLink("client_panel", "Client Panel", "", ""),
+    TicketDashboardLink("free_panel", "Free Panel", "", ""),
+    TicketDashboardLink("website", "Website", "", ""),
+    TicketDashboardLink("status", "Status", "", ""),
+    TicketDashboardLink("faq", "FAQ", "", ""),
 )
 _TICKET_KINDS = ("purchase", "enquiry", "support")
 
 
 def _dashboard_asset(value) -> str:
-    """Path of the dashboard banner: the configured file, else the bundled one."""
-    for candidate in (str(value or "").strip(), TICKET_DASHBOARD_BANNER):
+    """The dashboard banner: an http(s) image URL, a local image file, else the bundled one."""
+    text = str(value or "").strip()
+    if text.startswith(("http://", "https://")):
+        return text
+    for candidate in (text, TICKET_DASHBOARD_BANNER):
         if not candidate:
             continue
         path = Path(candidate)
@@ -443,7 +446,7 @@ def _dashboard_settings(raw) -> dict:
         "dashboard_channel_id": _first_id(raw.get("channel_id")),
         "dashboard_banner": _dashboard_asset(raw.get("banner")),
         "dashboard_brand": str(raw.get("brand") or TICKET_DASHBOARD_BRAND)[:80],
-        "dashboard_tagline": str(raw.get("tagline") or TICKET_DASHBOARD_TAGLINE)[:80],
+        "dashboard_tagline": str(raw.get("tagline") or TICKET_DASHBOARD_TAGLINE)[:100],
         "dashboard_heading": str(raw.get("heading") or TICKET_DASHBOARD_HEADING)[:120],
         "dashboard_hint": str(raw.get("hint") or TICKET_DASHBOARD_HINT)[:200],
         "dashboard_categories": tuple(categories[:25]),

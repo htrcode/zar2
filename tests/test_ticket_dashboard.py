@@ -85,6 +85,23 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual([c.label for c in cfg.dashboard_categories],
                          ["Host Purchase", "Technical Support", "General Support", "Free Servers"])
         self.assertEqual(cfg.dashboard_channel_id, None)
+        # No emoji by default; the tagline is the hosting list.
+        self.assertTrue(all(c.emoji == "" for c in cfg.dashboard_categories))
+        self.assertTrue(all(l.emoji == "" for l in cfg.dashboard_links))
+        self.assertEqual(cfg.dashboard_tagline, "GAME Servers | VPS | WEB Hosting | BOT Hosting.")
+
+    def test_banner_and_emojis_are_configurable(self):
+        cfg = self.cfg(banner="https://cdn.example/banner.png",
+                       categories={"host_purchase": {"emoji": "🛒"}},
+                       links={"website": {"label": "Website", "url": "https://acme.example", "emoji": "🌐"}})
+        self.assertEqual(cfg.dashboard_banner, "https://cdn.example/banner.png")
+        self.assertEqual(cfg.dashboard_category("host_purchase").emoji, "🛒")
+        self.assertEqual(cfg.dashboard_links[0].emoji, "🌐")
+        local = self.cfg(banner="assets/ticket_dashboard_banner.png")
+        self.assertTrue(_os.path.isabs(local.dashboard_banner))
+        self.assertTrue(_os.path.exists(local.dashboard_banner))
+        missing = self.cfg(banner="assets/does-not-exist.png")
+        self.assertEqual(missing.dashboard_banner, self.cfg().dashboard_banner)  # falls back to bundled
 
     def test_dashboard_block_per_server(self):
         cfg = self.cfg(channel_id=55, brand="Acme", tagline="HELP",
@@ -164,6 +181,23 @@ class ViewTests(unittest.TestCase):
                          [("Website", "https://acme.example", False),
                           ("FAQ", None, True)])  # footer stays visible, no emoji
         self.assertTrue(all(not b.get("emoji") for b in buttons))
+        self.assertTrue(all(not o.get("emoji") for o in selects[0]["options"]))  # no emoji by default
+        self.assertIn("GAME Servers | VPS | WEB Hosting | BOT Hosting.", body)
+        self.assertNotIn("SUPPORT CENTER", body)
+
+    def test_dashboard_uses_configured_banner_url_and_emojis(self):
+        cfg = self.cfg(banner="https://cdn.example/banner.png",
+                       categories={"host_purchase": {"emoji": "🛒"}},
+                       links={"website": {"label": "Website", "url": "https://acme.example", "emoji": "🌐"}})
+        view = views.TicketDashboardView(object(), cfg)
+        nodes = walk(view)
+        gallery = [n for n in nodes if n.get("type") == 12][0]
+        self.assertEqual(gallery["items"][0]["media"]["url"], "https://cdn.example/banner.png")
+        self.assertIsNone(view.banner_file())  # an image URL needs no attachment
+        selects = [n for n in nodes if n.get("type") == 3]
+        self.assertEqual(selects[0]["options"][0].get("emoji"), {"id": None, "name": "🛒"})
+        buttons = [n for n in nodes if n.get("type") == 2]
+        self.assertEqual(buttons[0].get("emoji"), {"id": None, "name": "🌐"})
 
     def test_old_ticket_panel_is_still_available(self):
         view = views.TicketOpenPanelView(object())

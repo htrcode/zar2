@@ -905,7 +905,10 @@ class TicketDashboardView(discord.ui.LayoutView):
         self.cfg = cfg or config.tickets_for(None)
         items: list[discord.ui.Item] = []
 
-        if getattr(self.cfg, "dashboard_banner", ""):
+        self.banner_url = str(getattr(self.cfg, "dashboard_banner", "") or "")
+        if self.banner_url.startswith(("http://", "https://")):
+            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem(self.banner_url)))
+        elif self.banner_url:
             items.append(discord.ui.MediaGallery(
                 discord.MediaGalleryItem(f"attachment://{self.BANNER_NAME}")))
 
@@ -917,7 +920,8 @@ class TicketDashboardView(discord.ui.LayoutView):
         if brand:
             header = f"## {discord.utils.escape_markdown(brand)}"
             if tagline:
-                header += f"\n-# {discord.utils.escape_markdown(tagline)}"
+                # Keep "|" as written (escape_markdown adds a backslash for tables).
+                header += f"\n-# {discord.utils.escape_markdown(tagline).replace(chr(92) + '|', '|')}"
             items.append(discord.ui.TextDisplay(header))
 
         items.append(discord.ui.Separator())
@@ -943,13 +947,15 @@ class TicketDashboardView(discord.ui.LayoutView):
         # with no URL yet is shown disabled until its URL is set in ticket_guilds.json.
         buttons = []
         for link in getattr(self.cfg, "dashboard_links", ()) or ():
+            emoji = (getattr(link, "emoji", "") or "").strip() or None
             if link.url:
                 buttons.append(discord.ui.Button(
-                    label=link.label[:80], url=link.url, style=discord.ButtonStyle.link))
+                    label=link.label[:80], url=link.url, emoji=emoji,
+                    style=discord.ButtonStyle.link))
             else:
                 buttons.append(discord.ui.Button(
                     label=link.label[:80], style=discord.ButtonStyle.secondary, disabled=True,
-                    custom_id=f"tdash:link:{link.key}"[:100]))
+                    emoji=emoji, custom_id=f"tdash:link:{link.key}"[:100]))
         if buttons:
             items.append(discord.ui.Separator())
             for start in range(0, len(buttons), 5):
@@ -958,9 +964,9 @@ class TicketDashboardView(discord.ui.LayoutView):
         self.add_item(discord.ui.Container(*items, accent_color=_dashboard_color()))
 
     def banner_file(self) -> discord.File | None:
-        """The banner to attach with this view (``None`` when the banner file is missing)."""
-        banner = getattr(self.cfg, "dashboard_banner", "")
-        if banner and os.path.exists(banner):
+        """The banner to attach with this view (``None`` for an image URL or a missing file)."""
+        banner = getattr(self, "banner_url", "")
+        if banner and not banner.startswith(("http://", "https://")) and os.path.exists(banner):
             return discord.File(banner, filename=self.BANNER_NAME)
         return None
 

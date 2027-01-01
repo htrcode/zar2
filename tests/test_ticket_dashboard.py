@@ -118,6 +118,17 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual([(l.key, l.url) for l in cfg.dashboard_links],
                          [("website", "https://acme.example"), ("bad", "")])
 
+    def test_offers_faq_and_category_terms_are_configurable(self):
+        cfg = self.cfg(offers="20% off all VPS", faq="FAQ text",
+                       categories={"host_purchase": {"terms": "Terms for buying"}})
+        self.assertEqual(cfg.dashboard_offers, "20% off all VPS")
+        self.assertEqual(cfg.dashboard_faq, "FAQ text")
+        self.assertEqual(cfg.dashboard_category("host_purchase").terms, "Terms for buying")
+        defaults = self.cfg()
+        self.assertTrue(defaults.dashboard_offers)
+        self.assertTrue(defaults.dashboard_faq)
+        self.assertTrue(all(c.terms for c in defaults.dashboard_categories))
+
     def test_bundled_banner_exists_and_old_panel_is_unchanged(self):
         cfg = self.cfg()
         self.assertTrue(_os.path.exists(cfg.dashboard_banner))
@@ -179,7 +190,8 @@ class ViewTests(unittest.TestCase):
         self.assertFalse([b for b in buttons if str(b.get("custom_id") or "").startswith("tdash:open:")])
         self.assertEqual([(b["label"], b.get("url"), bool(b.get("disabled"))) for b in buttons],
                          [("Website", "https://acme.example", False),
-                          ("FAQ", None, True)])  # footer stays visible, no emoji
+                          ("FAQ", None, False)])  # FAQ is an action button, not a link
+        self.assertEqual(buttons[-1].get("custom_id"), "tdash:faq")
         self.assertTrue(all(not b.get("emoji") for b in buttons))
         self.assertTrue(all(not o.get("emoji") for o in selects[0]["options"]))  # no emoji by default
         self.assertIn("GAME Servers | VPS | WEB Hosting | BOT Hosting.", body)
@@ -203,6 +215,21 @@ class ViewTests(unittest.TestCase):
         view = views.TicketOpenPanelView(object())
         ids = {n.get("custom_id") for n in walk(view)}
         self.assertIn("ticketopen:create", ids)
+
+    def test_ticket_channel_dashboard_has_no_linked_ticket_button(self):
+        ticket = {"id": 1, "subject": "x", "kind": "support", "priority": "normal",
+                  "status": "open", "client_discord_id": 7, "client_name": "Bibi",
+                  "claimed_by": None, "opened_by": 1, "created_at": "2026-01-01",
+                  "last_activity": "2026-01-01", "channel_id": 5}
+        view = views.TicketPanelView(object(), ticket)
+        nodes = walk(view)
+        labels = [n.get("label") for n in nodes if n.get("type") == 2]
+        self.assertNotIn("Linked Ticket", labels)
+        for label in ("Add Note", "Sales", "Create Invoice", "Delete", "Close", "Move"):
+            self.assertIn(label, labels)
+        selects = [n for n in nodes if n.get("type") == 3]
+        self.assertEqual(len(selects), 1)
+        self.assertEqual(selects[0]["custom_id"], "ticket:priority:1")
 
 
 class DatabaseTests(unittest.IsolatedAsyncioTestCase):
@@ -246,10 +273,14 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
 
 
 class FlowTests(unittest.IsolatedAsyncioTestCase):
-    async def test_selecting_a_category_opens_a_ticket_in_its_department(self):
+    async def test_selecting_a_category_shows_terms_offers_then_create_ticket_opens_it(self):
         cfg = config._parse_guild_tickets(1, {
             "categories": {"tickets": 10, "billing": 20, "support": 30, "free": 40},
-            "dashboard": {"categories": {"host_purchase": {"department": "billing", "kind": "purchase"}}}})
+            "dashboard": {
+                "offers": "20% off all VPS this week",
+                "faq": "FAQ text for the member",
+                "categories": {"host_purchase": {"department": "billing", "kind": "purchase",
+                                                 "terms": "Pay before setup"}}}})
         calls = []
 
         class Service:
@@ -269,12 +300,33 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.dict(config.TICKET_GUILDS, {1: cfg}):
             view = views.TicketDashboardView(object(), cfg)
             await view.on_category(interaction)
+            # Picking a category does NOT create a ticket: a hidden card is shown first.
+            self.assertEqual(calls, [])
+            sent = interaction.sent[0]
+            self.assertTrue(sent["ephemeral"])
+            card = sent["view"]
+            self.assertIsInstance(card, views.TicketCategoryView)
+            body = texts(card)
+            self.assertIn("Host Purchase", body)
+            self.assertIn("Ticket Terms", body)
+            self.assertIn("Pay before setup", body)
+            self.assertIn("Current Offers", body)
+            self.assertIn("20% off all VPS this week", body)
+            buttons = [n for n in walk(card) if n.get("type") == 2]
+            self.assertEqual([b["label"] for b in buttons], ["Create Ticket", "FAQ"])
+            # The FAQ button sends text only to the member who clicked it.
+            faq = FakeInteraction(FakeGuild(1), FakeUser(7))
+            faq.client.tickets = service
+            await card.on_faq(faq)
+            self.assertEqual(faq.sent[0]["content"], "FAQ text for the member")
+            self.assertTrue(faq.sent[0]["ephemeral"])
+            # Create Ticket opens the ticket in the category's department.
+            await card.on_create(interaction)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["client"].id, 7)
         self.assertEqual(calls[0]["department"], "billing")
         self.assertEqual(calls[0]["kind"], "purchase")
         self.assertIn("Host Purchase", calls[0]["subject"])
-        self.assertTrue(interaction._done)
 
 
 class CommandTests(unittest.IsolatedAsyncioTestCase):

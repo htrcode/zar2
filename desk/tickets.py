@@ -1871,12 +1871,16 @@ class TicketPanel(commands.GroupCog, group_name="ticketpanel",
         await ui.say(interaction, f"✅ New ticket dashboard posted in {target.mention}. "
                                   "Run `/ticketpanel refresh` to update the posted dashboards later.")
 
-    @app_commands.command(name="refresh", description="Refresh every posted new ticket dashboard from ticket_guilds.json")
+    @app_commands.command(name="refresh", description="Reload ticket_guilds.json and update every posted ticket dashboard")
     async def refresh_cmd(self, interaction: discord.Interaction):
         guild = interaction.guild
         service = getattr(self.bot, "tickets", None)
         if guild is None or service is None:
             return await ui.say(interaction, "ℹ️ Ticket system is still starting up.")
+        try:
+            config.reload_ticket_guilds()  # pick up edits in ticket_guilds.json without a restart
+        except RuntimeError as e:
+            return await ui.say(interaction, f"❌ {e}")
         await interaction.response.defer(ephemeral=True, thinking=True)
         updated, failed = await service.refresh_dashboards(guild)
         if not updated and not failed:
@@ -1906,12 +1910,18 @@ class TicketPanel(commands.GroupCog, group_name="ticketpanel",
             state = (f"<#{category_id}>" if category_id
                      else f"**not configured** (`{cfg.category_hint(option.department)}`)")
             lines.append(f"• {option.emoji} **{option.label}** → {state} · {option.kind}")
-        lines += ["", "**Link buttons**"]
+        lines += ["", ui._field("Current offers", "set" if cfg.dashboard_offers else "not set"),
+                  ui._field("FAQ message", "set" if cfg.dashboard_faq else "not set"), "", "**Link buttons**"]
         for link in cfg.dashboard_links:
-            lines.append(f"• {link.label}: {link.url if link.url else '*not set — shown disabled on the dashboard*'}")
-        if any(not link.url for link in cfg.dashboard_links):
+            if link.key == "faq":
+                lines.append(f"• {link.label}: *button — shows the FAQ message to the member only*")
+            else:
+                lines.append(f"• {link.label}: {link.url if link.url else '*not set — shown disabled on the dashboard*'}")
+        if any(not link.url for link in cfg.dashboard_links if link.key != "faq"):
             lines.append(f"-# Add the missing URLs under `dashboard.links` in `{cfg.source}`, then "
                          "run `/ticketpanel refresh`.")
+        lines.append(f"-# Edit `dashboard.offers`, `dashboard.faq` and `dashboard.categories.<key>.terms` in "
+                     f"`{cfg.source}`, then run `/ticketpanel refresh` — no need to post the panel again.")
         posted = await self.bot.db.ticket_dashboards(guild.id)
         lines += ["", ui._field("Posted dashboards", str(len(posted)))]
         await interaction.response.send_message(

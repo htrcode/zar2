@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy this file to ticket_guilds.json and replace every value with the real id from YOUR server. Keys are Discord server (guild) ids. A server that is not listed here cannot open or manage tickets. Category keys: tickets, billing, support, partnership, recruitment, active, outdated, followup, free. The panel_* keys are the wording of that server's old public ticket panel (use \\n for line breaks). The dashboard block configures the new ticket dashboard (/ticketpanel post): channel_id, banner (a local image file or an http(s) image URL; omit it for the bundled banner), brand, tagline, heading, hint, categories (label, description, emoji, department, kind) and links (label, url, emoji). Leave emoji out for no emoji. A link button without an http(s) url is shown disabled.",
+  "_comment": "Copy this file to ticket_guilds.json and replace every value with the real id from YOUR server. Keys are Discord server (guild) ids. A server that is not listed here cannot open or manage tickets. Category keys: tickets, billing, support, partnership, recruitment, active, outdated, followup, free. The panel_* keys are the wording of that server's old public ticket panel (use \\n for line breaks). The dashboard block configures the new ticket dashboard (/ticketpanel post): channel_id, banner (a local image file or an http(s) image URL; omit it for the bundled banner), brand, tagline, heading, hint, offers (shown on every category's confirmation card), faq (the hidden text the FAQ button sends), categories (label, description, emoji, department, kind, terms) and links (label, url, emoji). The FAQ link is a button that shows the configured faq text to the member only, so it needs no url. Leave emoji out for no emoji. A link button without an http(s) url is shown disabled. After editing, run /ticketpanel refresh to update the posted dashboards without posting the panel again.",
   "000000000000000000": {
     "name": "First server",
     "panel_channel_id": 0,
@@ -42,30 +42,36 @@
       "tagline": "GAME Servers | VPS | WEB Hosting | BOT Hosting.",
       "heading": "Select a Ticket Category",
       "hint": "Choose the option that best fits your request.",
+      "offers": "No current offers right now. Check back later for new deals.",
+      "faq": "Need help? Pick a category and create a ticket. Our team will reply inside your ticket channel.",
       "categories": {
         "host_purchase": {
           "label": "Host Purchase",
           "description": "Buy new servers and hosting plans",
           "department": "billing",
-          "kind": "purchase"
+          "kind": "purchase",
+          "terms": "• This ticket is for buying new servers and hosting plans.\n• Staff will confirm the plan, price and payment details in the ticket."
         },
         "technical_support": {
           "label": "Technical Support",
           "description": "Server issues, errors & troubleshooting",
           "department": "support",
-          "kind": "support"
+          "kind": "support",
+          "terms": "• This ticket is for server issues, errors and troubleshooting.\n• Add your server details so staff can check the problem faster."
         },
         "general_support": {
           "label": "General Support",
           "description": "General queries, account & assistance",
           "department": "tickets",
-          "kind": "support"
+          "kind": "support",
+          "terms": "• This ticket is for general questions, account help and assistance.\n• Describe your request clearly so staff can help you."
         },
         "free_servers": {
           "label": "Free Servers",
           "description": "Claim, manage or request free servers",
           "department": "free",
-          "kind": "support"
+          "kind": "support",
+          "terms": "• This ticket is for free server claims, management and requests.\n• Free servers follow the free plan limits and rules."
         }
       },
       "links": {
@@ -86,8 +92,7 @@
           "url": "https://example.com/status"
         },
         "faq": {
-          "label": "FAQ",
-          "url": "https://example.com/faq"
+          "label": "FAQ"
         }
       }
     }
@@ -138,30 +143,36 @@
       "tagline": "GAME Servers | VPS | WEB Hosting | BOT Hosting.",
       "heading": "Select a Ticket Category",
       "hint": "Choose the option that best fits your request.",
+      "offers": "No current offers right now. Check back later for new deals.",
+      "faq": "Need help? Pick a category and create a ticket. Our team will reply inside your ticket channel.",
       "categories": {
         "host_purchase": {
           "label": "Host Purchase",
           "description": "Buy new servers and hosting plans",
           "department": "billing",
-          "kind": "purchase"
+          "kind": "purchase",
+          "terms": "• This ticket is for buying new servers and hosting plans.\n• Staff will confirm the plan, price and payment details in the ticket."
         },
         "technical_support": {
           "label": "Technical Support",
           "description": "Server issues, errors & troubleshooting",
           "department": "support",
-          "kind": "support"
+          "kind": "support",
+          "terms": "• This ticket is for server issues, errors and troubleshooting.\n• Add your server details so staff can check the problem faster."
         },
         "general_support": {
           "label": "General Support",
           "description": "General queries, account & assistance",
           "department": "tickets",
-          "kind": "support"
+          "kind": "support",
+          "terms": "• This ticket is for general questions, account help and assistance.\n• Describe your request clearly so staff can help you."
         },
         "free_servers": {
           "label": "Free Servers",
           "description": "Claim, manage or request free servers",
           "department": "free",
-          "kind": "support"
+          "kind": "support",
+          "terms": "• This ticket is for free server claims, management and requests.\n• Free servers follow the free plan limits and rules."
         }
       },
       "links": {
@@ -182,8 +193,7 @@
           "url": ""
         },
         "faq": {
-          "label": "FAQ",
-          "url": ""
+          "label": "FAQ"
         }
       }
     }

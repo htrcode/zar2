@@ -159,12 +159,17 @@ server (guild) id:
   top, header, thin divider lines, the category select menu (Host Purchase, Technical Support,
   General Support, Free Servers) right under its question and the footer link buttons, all inside
   the same box. It is added next to the old panel — the old `/ticket panel`
-  and all old commands keep working. Picking a category opens a ticket in the department mapped to
-  that option (`dashboard.categories` in `ticket_guilds.json`; defaults: billing, support, tickets,
-  free), and the ticket channel gets the same dashboard as every other ticket (Claim, Move, Close,
-  ...). Buttons have no emoji. Link buttons come from `dashboard.links`; a link without an http(s)
-  url is shown disabled until its URL is set. `/ticketpanel refresh` updates every posted dashboard
-  with the current config at once.
+  and all old commands keep working. Picking a category does not open a ticket at once: it shows
+  a hidden confirmation card with that category's **Ticket Terms**, the **Current Offers** (same
+  for every category) and the **Create Ticket** and **FAQ** buttons. **Create Ticket** opens the
+  ticket in the department mapped to that option (`dashboard.categories` in `ticket_guilds.json`;
+  defaults: billing, support, tickets, free), and the ticket channel gets the same dashboard as
+  every other ticket (Claim, Create Invoice, Add Note, Transcript, Sales, Close/Reopen, Move and
+  the Priority menu). Buttons have no emoji. Link buttons come from `dashboard.links`; a link
+  without an http(s) url is shown disabled until its URL is set. The **FAQ** link is a button that
+  sends the configured `dashboard.faq` text only to the member who clicks it. `/ticketpanel refresh`
+  reloads `ticket_guilds.json` and updates every posted dashboard at once, so offers, FAQ text
+  and category terms can be changed without posting the panel again.
 * **Dashboard banner, tagline and emojis**: set `dashboard.banner` in `ticket_guilds.json` to a local
   image file or an `http(s)` image URL to use your own banner (omit it for the bundled
   `assets/ticket_dashboard_banner.png`). The text under the server name is `dashboard.tagline`. Emojis
@@ -204,7 +209,7 @@ Itemised item line: `name | quantity | unit price | type=VPS; server=Hector-VPS-
 **Tickets** (`/ticket ...`): `open`, `panel`, `setup`, `sync`, `info`, `list`, `claim`, `add`, `remove`, `grant`, `revoke`, `assign`, `note`, `priority`, `company`, `close`, `reopen`, `transcript`, `dashboard`.
 **New ticket dashboard** (`/ticketpanel ...`): `post`, `refresh`, `setup`.
 All of them use the ticket setup of the server the command runs in (`ticket_guilds.json`, or the flat `TICKET_*` settings when that file is absent).
-Panels have buttons: Claim, Create Invoice, Linked Ticket, Add Note, Transcript, Sales, Close/Reopen and Move.
+Panels have buttons: Claim, Create Invoice, Add Note, Transcript, Sales, Close/Reopen and Move, plus the Priority menu.
 The dashboard shows the category, subject, client, status, priority and history — not the ticket type, the
 financial company or the sales-pipeline line (companies belong to the invoice / finance flows, `/ticket company`
 still files a ticket under one, and the **Sales** button opens the deal).

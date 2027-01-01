@@ -338,6 +338,7 @@ class TicketDashboardCategory:
     emoji: str
     department: str
     kind: str = "support"
+    terms: str = ""
 
 
 @dataclass(frozen=True)
@@ -355,15 +356,28 @@ TICKET_DASHBOARD_HINT = "Choose the option that best fits your request."
 TICKET_DASHBOARD_BRAND = "HectorHosting"
 TICKET_DASHBOARD_TAGLINE = "GAME Servers | VPS | WEB Hosting | BOT Hosting."
 TICKET_DASHBOARD_BANNER = "assets/ticket_dashboard_banner.png"
+#: Same text on every category's confirmation card (shown before the ticket is created).
+TICKET_DASHBOARD_OFFERS = "No current offers right now. Check back later for new deals."
+#: The hidden (ephemeral) text shown when a member clicks the FAQ button.
+TICKET_DASHBOARD_FAQ = ("Need help? Pick a category and create a ticket. "
+                        "Our team will reply inside your ticket channel.")
 TICKET_DASHBOARD_CATEGORIES = (
     TicketDashboardCategory("host_purchase", "Host Purchase", "Buy new servers and hosting plans",
-                            "", "billing", "purchase"),
+                            "", "billing", "purchase",
+                            "• This ticket is for buying new servers and hosting plans.\n"
+                            "• Staff will confirm the plan, price and payment details in the ticket."),
     TicketDashboardCategory("technical_support", "Technical Support",
-                            "Server issues, errors & troubleshooting", "", "support", "support"),
+                            "Server issues, errors & troubleshooting", "", "support", "support",
+                            "• This ticket is for server issues, errors and troubleshooting.\n"
+                            "• Add your server details so staff can check the problem faster."),
     TicketDashboardCategory("general_support", "General Support",
-                            "General queries, account & assistance", "", "tickets", "support"),
+                            "General queries, account & assistance", "", "tickets", "support",
+                            "• This ticket is for general questions, account help and assistance.\n"
+                            "• Describe your request clearly so staff can help you."),
     TicketDashboardCategory("free_servers", "Free Servers",
-                            "Claim, manage or request free servers", "", "free", "support"),
+                            "Claim, manage or request free servers", "", "free", "support",
+                            "• This ticket is for free server claims, management and requests.\n"
+                            "• Free servers follow the free plan limits and rules."),
 )
 TICKET_DASHBOARD_LINKS = (
     TicketDashboardLink("client_panel", "Client Panel", "", ""),
@@ -417,6 +431,7 @@ def _dashboard_settings(raw) -> dict:
                 emoji=str(value.get("emoji") or (base.emoji if base else ""))[:64],
                 department=department.strip().lower() or "tickets",
                 kind=kind if kind in _TICKET_KINDS else "support",
+                terms=str(value.get("terms") or (base.terms if base else ""))[:1500],
             ))
     if not categories:
         categories = list(TICKET_DASHBOARD_CATEGORIES)
@@ -451,6 +466,8 @@ def _dashboard_settings(raw) -> dict:
         "dashboard_hint": str(raw.get("hint") or TICKET_DASHBOARD_HINT)[:200],
         "dashboard_categories": tuple(categories[:25]),
         "dashboard_links": tuple(links[:5]),
+        "dashboard_offers": str(raw.get("offers") or TICKET_DASHBOARD_OFFERS)[:1500],
+        "dashboard_faq": str(raw.get("faq") or TICKET_DASHBOARD_FAQ)[:2000],
     }
 
 
@@ -484,6 +501,8 @@ class GuildTickets:
     dashboard_hint: str = TICKET_DASHBOARD_HINT
     dashboard_categories: tuple = TICKET_DASHBOARD_CATEGORIES
     dashboard_links: tuple = TICKET_DASHBOARD_LINKS
+    dashboard_offers: str = TICKET_DASHBOARD_OFFERS
+    dashboard_faq: str = TICKET_DASHBOARD_FAQ
     prefix: str = "ticket"
     closed_prefix: str = "closed"
     stale_days: int = 3
@@ -657,6 +676,33 @@ def _load_ticket_guilds(path: Path) -> Dict[int, GuildTickets]:
 
 #: Server id -> its ticket setup (empty when ``ticket_guilds.json`` is absent).
 TICKET_GUILDS: Dict[int, GuildTickets] = _load_ticket_guilds(TICKET_GUILDS_FILE)
+
+
+def _ticket_guilds_mtime() -> float:
+    try:
+        return TICKET_GUILDS_FILE.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+_TICKET_GUILDS_MTIME: float = _ticket_guilds_mtime()
+
+
+def reload_ticket_guilds(force: bool = False) -> Dict[int, GuildTickets]:
+    """Re-read ``ticket_guilds.json`` when it changed on disk (used by /ticketpanel refresh).
+
+    The loaded dict is updated in place so every module that holds a reference sees the new
+    wording, categories, terms, offers and FAQ text without a bot restart.
+    """
+    global _TICKET_GUILDS_MTIME
+    mtime = _ticket_guilds_mtime()
+    if not force and mtime == _TICKET_GUILDS_MTIME:
+        return TICKET_GUILDS
+    fresh = _load_ticket_guilds(TICKET_GUILDS_FILE)
+    TICKET_GUILDS.clear()
+    TICKET_GUILDS.update(fresh)
+    _TICKET_GUILDS_MTIME = mtime
+    return TICKET_GUILDS
 
 
 def tickets_for(guild) -> GuildTickets:

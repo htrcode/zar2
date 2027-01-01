@@ -684,8 +684,6 @@ class TicketPanelView(discord.ui.LayoutView):
         row1 = discord.ui.ActionRow(
             btn(claim_label, "claim", discord.ButtonStyle.secondary, self.on_claim, disabled=closed, emoji="🙋"),
             btn("Create Invoice", "invoice", discord.ButtonStyle.primary, self.on_invoice, emoji="🧾"),
-            btn("Linked Ticket", "follow", discord.ButtonStyle.secondary, self.on_follow,
-                disabled=closed, emoji="➕"),
             btn("Delete", "delete", discord.ButtonStyle.danger, self.on_delete, emoji="🗑️"),
         )
         close_btn = (btn("Reopen", "reopen", discord.ButtonStyle.success, self.on_reopen, emoji="🔓")
@@ -785,11 +783,6 @@ class TicketPanelView(discord.ui.LayoutView):
         if not service:
             return await ui.say(interaction, "ℹ️ Invoice system is still starting up.")
         await service.open_draft_for_ticket(interaction, self.ticket)
-
-    async def on_follow(self, interaction: discord.Interaction):
-        if not await self._staff(interaction):
-            return
-        await interaction.response.send_modal(FollowUpTicketModal(self.ticket_id))
 
     async def on_note(self, interaction: discord.Interaction):
         if not await self._staff(interaction):
@@ -945,10 +938,17 @@ class TicketDashboardView(discord.ui.LayoutView):
 
         # Footer link buttons: inside the container, always visible, no emoji. A link
         # with no URL yet is shown disabled until its URL is set in ticket_guilds.json.
+        # The FAQ button is different: it sends the configured FAQ text only to the member.
         buttons = []
         for link in getattr(self.cfg, "dashboard_links", ()) or ():
             emoji = (getattr(link, "emoji", "") or "").strip() or None
-            if link.url:
+            if link.key == "faq":
+                faq_btn = discord.ui.Button(
+                    label=link.label[:80], style=discord.ButtonStyle.secondary,
+                    emoji=emoji, custom_id="tdash:faq")
+                faq_btn.callback = self.on_faq
+                buttons.append(faq_btn)
+            elif link.url:
                 buttons.append(discord.ui.Button(
                     label=link.label[:80], url=link.url, emoji=emoji,
                     style=discord.ButtonStyle.link))
@@ -971,16 +971,75 @@ class TicketDashboardView(discord.ui.LayoutView):
         return None
 
     async def on_category(self, interaction: discord.Interaction):
-        """The member picked a category: open a ticket in that option's department."""
-        service = getattr(interaction.client, "tickets", None) or getattr(self.bot, "tickets", None)
-        if not service:
-            return await ui.say(interaction, "\u2139\ufe0f Ticket system is still starting up.")
+        """The member picked a category: show its terms, the offers and the Create Ticket button."""
         cfg = config.tickets_for(interaction.guild)
         try:
             key = (interaction.data.get("values") or [""])[0]
         except (AttributeError, IndexError, KeyError, TypeError):
             key = ""
         option = cfg.dashboard_category(key)
+        if option is None:
+            return await ui.say(interaction, "\u274c That ticket category is not available in this server.")
+        view = TicketCategoryView(self.bot, cfg, option.key)
+        await interaction.response.send_message(view=view, ephemeral=True)
+
+    async def on_faq(self, interaction: discord.Interaction):
+        """Send the configured FAQ text only to the member who clicked the button."""
+        cfg = config.tickets_for(interaction.guild)
+        text = (getattr(cfg, "dashboard_faq", "") or config.TICKET_DASHBOARD_FAQ).strip()
+        await interaction.response.send_message(content=text[:2000], ephemeral=True)
+
+
+class TicketCategoryView(discord.ui.LayoutView):
+    """Second step after a category is picked: ticket terms, current offers and the
+    Create Ticket and FAQ buttons. Sent hidden (ephemeral) to the member, so the
+    ticket is created only when they click **Create Ticket**."""
+
+    def __init__(self, bot, cfg, category_key: str):
+        super().__init__(timeout=300)
+        self.bot = bot
+        self.cfg = cfg
+        self.category_key = category_key
+        self.option = cfg.dashboard_category(category_key)
+        option = self.option
+        items: list[discord.ui.Item] = []
+
+        if option is not None:
+            header = f"## {discord.utils.escape_markdown(option.label)}"
+            if option.description:
+                header += f"\n-# {discord.utils.escape_markdown(option.description)}"
+            items.append(discord.ui.TextDisplay(header))
+
+        terms = (getattr(option, "terms", "") or "").strip() if option is not None else ""
+        if terms:
+            items.append(discord.ui.Separator())
+            items.append(discord.ui.TextDisplay("### Ticket Terms\n"
+                                               + discord.utils.escape_mentions(terms)))
+
+        offers = (getattr(cfg, "dashboard_offers", "") or "").strip()
+        if offers:
+            items.append(discord.ui.Separator())
+            items.append(discord.ui.TextDisplay("### Current Offers\n"
+                                               + discord.utils.escape_mentions(offers)))
+
+        create = discord.ui.Button(
+            label="Create Ticket", style=discord.ButtonStyle.success,
+            custom_id=f"tdash:create:{category_key}"[:100])
+        create.callback = self.on_create
+        faq = discord.ui.Button(label="FAQ", style=discord.ButtonStyle.secondary,
+                                custom_id="tdash:faq")
+        faq.callback = self.on_faq
+        items.append(discord.ui.Separator())
+        items.append(discord.ui.ActionRow(create, faq))
+        self.add_item(discord.ui.Container(*items, accent_color=_dashboard_color()))
+
+    async def on_create(self, interaction: discord.Interaction):
+        """Create the ticket in the department of the picked category."""
+        service = getattr(interaction.client, "tickets", None) or getattr(self.bot, "tickets", None)
+        if not service:
+            return await ui.say(interaction, "\u2139\ufe0f Ticket system is still starting up.")
+        cfg = config.tickets_for(interaction.guild)
+        option = cfg.dashboard_category(self.category_key)
         if option is None:
             return await ui.say(interaction, "\u274c That ticket category is not available in this server.")
         if not service.begin_create(interaction.user.id):  # double click
@@ -992,6 +1051,12 @@ class TicketDashboardView(discord.ui.LayoutView):
                                       subject=subject, department=option.department)
         finally:
             service.end_create(interaction.user.id)
+
+    async def on_faq(self, interaction: discord.Interaction):
+        """Send the configured FAQ text only to the member who clicked the button."""
+        cfg = config.tickets_for(interaction.guild)
+        text = (getattr(cfg, "dashboard_faq", "") or config.TICKET_DASHBOARD_FAQ).strip()
+        await interaction.response.send_message(content=text[:2000], ephemeral=True)
 
 
 def _dashboard_color() -> discord.Colour:

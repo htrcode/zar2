@@ -522,10 +522,10 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             try:
                 message = channel.get_partial_message(row["message_id"])
                 banner = view.banner_file()
-                if banner is not None:
-                    await message.edit(embed=view.embed, view=view, attachments=[banner])
-                else:
-                    await message.edit(embed=view.embed, view=view)
+                # Clear content/embed so an older embed dashboard is converted to a V2 card.
+                await message.edit(
+                    view=view, content=None, embed=None,
+                    attachments=[banner] if banner is not None else [])
                 updated += 1
             except discord.NotFound:
                 await self.bot.db.remove_ticket_dashboard(row["id"])
@@ -540,7 +540,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         cfg = cfg or config.tickets_for(guild)
         overview = await self.bot.db.ticket_overview(guild.id)
         view = TicketDashboardView(self.bot, cfg, overview)
-        kwargs = {"embed": view.embed, "view": view}
+        kwargs = {"view": view}
         banner = view.banner_file()
         if banner is not None:
             kwargs["file"] = banner

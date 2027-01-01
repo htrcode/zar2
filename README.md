@@ -155,10 +155,10 @@ server (guild) id:
   touching the file, pass them to the command: `/ticket panel title:… description:… button:…`
   — it still only posts in the server the command runs in.
 * **New ticket dashboard** (`/ticketpanel post`, `/ticketpanel refresh`, `/ticketpanel setup`): a
-  second panel in the classic embed style (side colour, banner image, divider lines between the
-  header, main content and footer) with the category select menu (Host Purchase, Technical
-  Support, General Support, Free Servers), the live ticket overview (Open / In Progress /
-  Closed 24h) and footer link buttons. It is added next to the old panel — the old `/ticket panel`
+  second panel in one Components V2 container with the brand side colour: banner image at the
+  top, header, thin divider lines, the category select menu (Host Purchase, Technical Support,
+  General Support, Free Servers) right under its question, the live ticket overview (Open / In
+  Progress / Closed 24h) and the footer link buttons, all inside the same box. It is added next to the old panel — the old `/ticket panel`
   and all old commands keep working. Picking a category opens a ticket in the department mapped to
   that option (`dashboard.categories` in `ticket_guilds.json`; defaults: billing, support, tickets,
   free), and the ticket channel gets the same dashboard as every other ticket (Claim, Move, Close,

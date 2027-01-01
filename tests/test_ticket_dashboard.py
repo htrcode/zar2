@@ -120,22 +120,38 @@ class ViewTests(unittest.TestCase):
                                          {"open": 18, "in_progress": 7, "closed_24h": 42})
         nodes = walk(view)
         body = texts(view)
-        # Classic embed with a side colour, not a Components V2 container.
-        self.assertIsInstance(view, views.discord.ui.View)
-        self.assertNotIsInstance(view, views.discord.ui.LayoutView)
-        self.assertTrue(view.is_persistent())
-        self.assertEqual(view.embed.color.value,
+        # One V2 container with the brand side colour: everything lives inside the box.
+        self.assertIsInstance(view, views.discord.ui.LayoutView)
+        self.assertFalse(hasattr(view, "embed"))
+        containers = [n for n in nodes if n.get("type") == 17]
+        self.assertEqual(len(containers), 1)
+        self.assertEqual(containers[0]["accent_color"],
                          views.discord.Colour.from_str(views.config.BRAND_COLOR).value)
-        self.assertEqual(view.embed.image.url, "attachment://ticket_dashboard_banner.png")
-        self.assertFalse([n for n in nodes if n.get("type") in (12, 17)])  # no V2 items
+        self.assertEqual(len(view.children), 1)
+        children = containers[0]["components"]
+        # Order inside the box: banner, header, divider, question, select, divider,
+        # overview, divider, footer buttons.
+        self.assertEqual(children[0]["type"], 12)  # banner at the top
+        self.assertEqual(children[0]["items"][0]["media"]["url"],
+                         "attachment://ticket_dashboard_banner.png")
+        self.assertEqual(children[-1]["type"], 1)  # link buttons in the footer
+        self.assertEqual(children[-1]["components"][0]["label"], "Website")
+        types = [c["type"] for c in children]
+        self.assertEqual(types[1], 10)                 # brand heading
+        self.assertEqual(types[2], 14)                 # thin divider
+        self.assertEqual(types[3], 10)                 # select heading
+        self.assertEqual(types[5], 1)                  # select menu row
+        self.assertEqual(children[5]["components"][0]["type"], 3)
+        self.assertEqual(types[6], 14)                 # thin divider
+        self.assertEqual(types[7], 10)                 # overview heading
+        self.assertEqual(types[9], 14)                 # thin divider before footer
+        self.assertEqual(len([t for t in types if t == 14]), 3)
         self.assertIn("## HectorHosting", body)
         self.assertIn("Select a Ticket Category", body)
         self.assertIn("Choose the option that best fits your request.", body)
         self.assertIn("Open: **18**", body)
         self.assertIn("In Progress: **7**", body)
         self.assertIn("Closed (24h): **42**", body)
-        # The divider lines inside the embed stay: header, main content, footer.
-        self.assertEqual(body.count(views.TicketDashboardView.DIVIDER), 3)
         selects = [n for n in nodes if n.get("type") == 3]
         self.assertEqual(len(selects), 1)
         self.assertEqual(selects[0]["custom_id"], "tdash:category")
@@ -281,16 +297,17 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             rows = await self.db.ticket_dashboards(1)
             self.assertEqual([(r["channel_id"], r["message_id"]) for r in rows], [(60, 90)])
             self.assertTrue(self.channel.sent["view"].__class__ is views.TicketDashboardView)
-            self.assertEqual(self.channel.sent["embed"].image.url,
-                             "attachment://ticket_dashboard_banner.png")
+            self.assertNotIn("embed", self.channel.sent)
             self.assertIn("file", self.channel.sent)  # banner attached
             refreshed = FakeInteraction(self.guild)
             await TicketPanel.refresh_cmd.callback(panel, refreshed)
             self.assertIn("Refreshed **1**",
                           "\n".join(texts(v["view"]) for v in refreshed.sent if "view" in v))
-        self.assertEqual(len(self.edits), 1)
-        self.assertIn("embed", self.edits[0])
-        self.assertEqual(self.edits[0]["attachments"][0].filename, "ticket_dashboard_banner.png")
+            self.assertEqual(len(self.edits), 1)
+            self.assertIsNone(self.edits[0]["embed"])
+            self.assertIsNone(self.edits[0]["content"])
+            self.assertIn("view", self.edits[0])
+            self.assertEqual(self.edits[0]["attachments"][0].filename, "ticket_dashboard_banner.png")
 
     def test_commands_exist_with_expected_names(self):
         post, refresh, setup = TicketPanel.post_cmd, TicketPanel.refresh_cmd, TicketPanel.setup_cmd

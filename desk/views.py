@@ -887,8 +887,8 @@ TICKET_DASHBOARD_BANNER_NAME = "ticket_dashboard_banner.png"
 
 class TicketDashboardView(discord.ui.LayoutView):
     """The new ticket dashboard: one container with a brand side colour, the banner at the
-    top, thin divider lines, the category select menu in the middle, the live ticket
-    overview and the footer link buttons inside the same box.
+    top, thin divider lines, the category select menu under its question and the footer
+    link buttons inside the same box.
 
     The old :class:`TicketOpenPanelView` stays as it is; this view is posted with the new
     ``/ticketpanel`` commands. Choosing a category opens a ticket in the department that
@@ -899,11 +899,10 @@ class TicketDashboardView(discord.ui.LayoutView):
 
     BANNER_NAME = TICKET_DASHBOARD_BANNER_NAME
 
-    def __init__(self, bot, cfg=None, overview: dict | None = None):
+    def __init__(self, bot, cfg=None):
         super().__init__(timeout=None)
         self.bot = bot
         self.cfg = cfg or config.tickets_for(None)
-        overview = overview or {}
         items: list[discord.ui.Item] = []
 
         if getattr(self.cfg, "dashboard_banner", ""):
@@ -922,9 +921,10 @@ class TicketDashboardView(discord.ui.LayoutView):
             items.append(discord.ui.TextDisplay(header))
 
         items.append(discord.ui.Separator())
-        items.append(discord.ui.TextDisplay(f"**{discord.utils.escape_markdown(title)}**"))
+        question = f"### {discord.utils.escape_markdown(title)}"
         if hint:
-            items.append(discord.ui.TextDisplay(f"> \u2139\ufe0f {discord.utils.escape_markdown(hint)}"))
+            question += f"\n-# {discord.utils.escape_markdown(hint)}"
+        items.append(discord.ui.TextDisplay(question))
 
         # Category select menu (like the old dashboard): one option per category.
         options = []
@@ -938,13 +938,6 @@ class TicketDashboardView(discord.ui.LayoutView):
                 min_values=1, max_values=1, options=options[:25])
             self.category_select.callback = self.on_category
             items.append(discord.ui.ActionRow(self.category_select))
-
-        items.append(discord.ui.Separator())
-        items.append(discord.ui.TextDisplay("**Ticket Overview**\n-# Current ticket status"))
-        items.append(discord.ui.TextDisplay(
-            f"\U0001f7e2 Open: **{int(overview.get('open', 0))}**   "
-            f"\U0001f7e1 In Progress: **{int(overview.get('in_progress', 0))}**   "
-            f"\u26aa Closed (24h): **{int(overview.get('closed_24h', 0))}**"))
 
         # Footer link buttons: inside the container, always visible, no emoji. A link
         # with no URL yet is shown disabled until its URL is set in ticket_guilds.json.

@@ -113,11 +113,10 @@ class ViewTests(unittest.TestCase):
         return config._parse_guild_tickets(
             1, {"categories": {"tickets": 10}, "dashboard": dashboard})
 
-    def test_dashboard_shows_heading_categories_overview_and_links(self):
+    def test_dashboard_shows_heading_categories_and_links(self):
         cfg = self.cfg(links={"website": {"label": "Website", "url": "https://acme.example"},
                               "faq": {"label": "FAQ", "url": ""}})
-        view = views.TicketDashboardView(object(), cfg,
-                                         {"open": 18, "in_progress": 7, "closed_24h": 42})
+        view = views.TicketDashboardView(object(), cfg)
         nodes = walk(view)
         body = texts(view)
         # One V2 container with the brand side colour: everything lives inside the box.
@@ -130,7 +129,7 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(len(view.children), 1)
         children = containers[0]["components"]
         # Order inside the box: banner, header, divider, question, select, divider,
-        # overview, divider, footer buttons.
+        # footer buttons.
         self.assertEqual(children[0]["type"], 12)  # banner at the top
         self.assertEqual(children[0]["items"][0]["media"]["url"],
                          "attachment://ticket_dashboard_banner.png")
@@ -139,19 +138,17 @@ class ViewTests(unittest.TestCase):
         types = [c["type"] for c in children]
         self.assertEqual(types[1], 10)                 # brand heading
         self.assertEqual(types[2], 14)                 # thin divider
-        self.assertEqual(types[3], 10)                 # select heading
-        self.assertEqual(types[5], 1)                  # select menu row
-        self.assertEqual(children[5]["components"][0]["type"], 3)
-        self.assertEqual(types[6], 14)                 # thin divider
-        self.assertEqual(types[7], 10)                 # overview heading
-        self.assertEqual(types[9], 14)                 # thin divider before footer
-        self.assertEqual(len([t for t in types if t == 14]), 3)
+        self.assertEqual(types[3], 10)                 # question heading
+        self.assertEqual(types[4], 1)                  # select menu row
+        self.assertEqual(children[4]["components"][0]["type"], 3)
+        self.assertEqual(types[5], 14)                 # thin divider before footer
+        self.assertEqual(len([t for t in types if t == 14]), 2)
         self.assertIn("## HectorHosting", body)
         self.assertIn("Select a Ticket Category", body)
         self.assertIn("Choose the option that best fits your request.", body)
-        self.assertIn("Open: **18**", body)
-        self.assertIn("In Progress: **7**", body)
-        self.assertIn("Closed (24h): **42**", body)
+        # The ticket overview is removed from the panel.
+        self.assertNotIn("Ticket Overview", body)
+        self.assertNotIn("Open:", body)
         selects = [n for n in nodes if n.get("type") == 3]
         self.assertEqual(len(selects), 1)
         self.assertEqual(selects[0]["custom_id"], "tdash:category")
@@ -281,7 +278,6 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         service = Tickets.__new__(Tickets)
         service.bot = types.SimpleNamespace(db=self.db, get_channel=lambda cid: self.channel if cid == 60 else None)
         service.bot.tickets = service
-        service._dashboard_pending, service._tasks = set(), set()
         return service
 
     async def test_post_and_refresh_commands(self):

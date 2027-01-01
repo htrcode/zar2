@@ -157,15 +157,14 @@ server (guild) id:
 * **New ticket dashboard** (`/ticketpanel post`, `/ticketpanel refresh`, `/ticketpanel setup`): a
   second panel in one Components V2 container with the brand side colour: banner image at the
   top, header, thin divider lines, the category select menu (Host Purchase, Technical Support,
-  General Support, Free Servers) right under its question, the live ticket overview (Open / In
-  Progress / Closed 24h) and the footer link buttons, all inside the same box. It is added next to the old panel — the old `/ticket panel`
+  General Support, Free Servers) right under its question and the footer link buttons, all inside
+  the same box. It is added next to the old panel — the old `/ticket panel`
   and all old commands keep working. Picking a category opens a ticket in the department mapped to
   that option (`dashboard.categories` in `ticket_guilds.json`; defaults: billing, support, tickets,
   free), and the ticket channel gets the same dashboard as every other ticket (Claim, Move, Close,
   ...). Buttons have no emoji. Link buttons come from `dashboard.links`; a link without an http(s)
-  url is shown disabled until its URL is set. The overview counts refresh by
-  themselves when a ticket opens, closes, reopens or is deleted, and `/ticketpanel refresh` updates
-  every posted dashboard at once.
+  url is shown disabled until its URL is set. `/ticketpanel refresh` updates every posted dashboard
+  with the current config at once.
 * Existing tickets are attached to their server on the first start (`guild_id`), numbered
   per server, and their history/notes/audit lines record that server too. The database is
   migrated in place (new `guild_id` / `guild_seq` columns); nothing is deleted or renumbered

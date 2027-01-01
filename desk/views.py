@@ -885,8 +885,8 @@ class TicketOpenPanelView(discord.ui.LayoutView):
 TICKET_DASHBOARD_BANNER_NAME = "ticket_dashboard_banner.png"
 
 
-class TicketDashboardView(discord.ui.LayoutView):
-    """The new ticket dashboard: banner, category picker, live ticket overview and links.
+class TicketDashboardView(discord.ui.View):
+    """The new ticket dashboard: classic embed (side colour) with the category select menu.
 
     The old :class:`TicketOpenPanelView` stays as it is; this view is posted with the new
     ``/ticketpanel`` commands. Choosing a category opens a ticket in the department that
@@ -896,62 +896,69 @@ class TicketDashboardView(discord.ui.LayoutView):
     """
 
     BANNER_NAME = TICKET_DASHBOARD_BANNER_NAME
+    DIVIDER = "\u2501" * 24
 
     def __init__(self, bot, cfg=None, overview: dict | None = None):
         super().__init__(timeout=None)
         self.bot = bot
         self.cfg = cfg or config.tickets_for(None)
         overview = overview or {}
-        items: list[discord.ui.Item] = []
-        if getattr(self.cfg, "dashboard_banner", ""):
-            items.append(discord.ui.MediaGallery(
-                discord.MediaGalleryItem(f"attachment://{self.BANNER_NAME}")))
+
         brand = getattr(self.cfg, "dashboard_brand", "") or ""
         tagline = getattr(self.cfg, "dashboard_tagline", "") or ""
-        if brand:
-            heading = f"## {discord.utils.escape_markdown(brand)}"
-            if tagline:
-                heading += f"\n-# {discord.utils.escape_markdown(tagline)}"
-            items.append(discord.ui.TextDisplay(heading))
-
         title = getattr(self.cfg, "dashboard_heading", "") or config.TICKET_DASHBOARD_HEADING
         hint = getattr(self.cfg, "dashboard_hint", "") or ""
-        items.append(discord.ui.Separator())
-        items.append(discord.ui.TextDisplay(f"**{discord.utils.escape_markdown(title)}**"))
+
+        header = []
+        if brand:
+            header.append(f"## {discord.utils.escape_markdown(brand)}")
+            if tagline:
+                header.append(f"-# {discord.utils.escape_markdown(tagline)}")
+
+        main = [f"**{discord.utils.escape_markdown(title)}**"]
         if hint:
-            items.append(discord.ui.TextDisplay(f"> ℹ️ {discord.utils.escape_markdown(hint)}"))
+            main.append(f"> \u2139\ufe0f {discord.utils.escape_markdown(hint)}")
 
-        # Category buttons (no emoji, no select menu): one button per category.
-        category_buttons = []
+        overview_text = (
+            "**Ticket Overview**\n"
+            "-# Current ticket status\n"
+            f"\U0001f7e2 Open: **{int(overview.get('open', 0))}**   "
+            f"\U0001f7e1 In Progress: **{int(overview.get('in_progress', 0))}**   "
+            f"\u26aa Closed (24h): **{int(overview.get('closed_24h', 0))}**")
+
+        divider = f"-# {self.DIVIDER}"
+        blocks = [block for block in ("\n".join(header), "\n".join(main), overview_text) if block]
+        description = f"\n{divider}\n".join(blocks) + f"\n{divider}"
+
+        embed = discord.Embed(description=description[:4096])
+        embed.color = _dashboard_color()
+        if getattr(self.cfg, "dashboard_banner", ""):
+            embed.set_image(url=f"attachment://{self.BANNER_NAME}")
+        self.embed = embed
+
+        # Category select menu (like the old dashboard): one option per category.
+        options = []
         for category in getattr(self.cfg, "dashboard_categories", ()) or ():
-            button = discord.ui.Button(
-                label=category.label[:80], style=discord.ButtonStyle.primary,
-                custom_id=f"tdash:open:{category.key}"[:100])
-            button.callback = self.on_category
-            category_buttons.append(button)
-        for start in range(0, min(len(category_buttons), 25), 5):
-            items.append(discord.ui.ActionRow(*category_buttons[start:start + 5]))
-
-        items.append(discord.ui.Separator())
-        items.append(discord.ui.TextDisplay("**Ticket Overview**\n-# Current ticket status"))
-        items.append(discord.ui.TextDisplay(
-            f"🟢 Open: **{int(overview.get('open', 0))}**   "
-            f"🟡 In Progress: **{int(overview.get('in_progress', 0))}**   "
-            f"⚪ Closed (24h): **{int(overview.get('closed_24h', 0))}**"))
+            options.append(discord.SelectOption(
+                label=category.label[:100], value=category.key,
+                description=(category.description or None), emoji=(category.emoji or None)))
+        if options:
+            self.category_select = discord.ui.Select(
+                custom_id="tdash:category", placeholder=title[:150],
+                min_values=1, max_values=1, options=options[:25])
+            self.category_select.callback = self.on_category
+            self.add_item(self.category_select)
 
         # Footer link buttons: always visible, no emoji. A link with no URL yet is
         # shown disabled until its URL is set in ticket_guilds.json.
-        links = []
         for link in getattr(self.cfg, "dashboard_links", ()) or ():
             if link.url:
-                links.append(discord.ui.Button(
+                self.add_item(discord.ui.Button(
                     label=link.label[:80], url=link.url, style=discord.ButtonStyle.link))
             else:
-                links.append(discord.ui.Button(
-                    label=link.label[:80], style=discord.ButtonStyle.secondary, disabled=True))
-        if links:
-            items.append(discord.ui.ActionRow(*links[:5]))
-        self.add_item(discord.ui.Container(*items))
+                self.add_item(discord.ui.Button(
+                    label=link.label[:80], style=discord.ButtonStyle.secondary, disabled=True,
+                    custom_id=f"tdash:link:{link.key}"[:100]))
 
     def banner_file(self) -> discord.File | None:
         """The banner to attach with this view (``None`` when the banner file is missing)."""
@@ -964,30 +971,32 @@ class TicketDashboardView(discord.ui.LayoutView):
         """The member picked a category: open a ticket in that option's department."""
         service = getattr(interaction.client, "tickets", None) or getattr(self.bot, "tickets", None)
         if not service:
-            return await ui.say(interaction, "ℹ️ Ticket system is still starting up.")
+            return await ui.say(interaction, "\u2139\ufe0f Ticket system is still starting up.")
         cfg = config.tickets_for(interaction.guild)
-        key = ""
         try:
-            data = interaction.data or {}
-            custom_id = str(data.get("custom_id") or "")
-            if custom_id.startswith("tdash:open:"):
-                key = custom_id.split("tdash:open:", 1)[1]
-            elif data.get("values"):
-                key = data["values"][0]
+            key = (interaction.data.get("values") or [""])[0]
         except (AttributeError, IndexError, KeyError, TypeError):
             key = ""
         option = cfg.dashboard_category(key)
         if option is None:
-            return await ui.say(interaction, "❌ That ticket category is not available in this server.")
+            return await ui.say(interaction, "\u274c That ticket category is not available in this server.")
         if not service.begin_create(interaction.user.id):  # double click
-            return await ui.say(interaction, "⏳ Your ticket is already being created.")
+            return await ui.say(interaction, "\u23f3 Your ticket is already being created.")
         try:
             await interaction.response.defer(ephemeral=True, thinking=True)
-            subject = f"{option.label} · {interaction.user.display_name}"[:120]
+            subject = f"{option.label} \u00b7 {interaction.user.display_name}"[:120]
             await service.open_ticket(interaction, client=interaction.user, kind=option.kind,
                                       subject=subject, department=option.department)
         finally:
             service.end_create(interaction.user.id)
+
+
+def _dashboard_color() -> discord.Colour:
+    """The side colour of the ticket dashboard embed (the bot's brand colour)."""
+    try:
+        return discord.Colour.from_str(config.BRAND_COLOR)
+    except (ValueError, AttributeError, TypeError):
+        return discord.Colour(0x6D28D9)
 
 
 # ===========================================================================

@@ -37,7 +37,12 @@ def walk(view):
 
 
 def texts(view):
-    return "\n".join(n.get("content", "") for n in walk(view) if n.get("type") == 10)
+    parts = []
+    embed = getattr(view, "embed", None)
+    if embed is not None:
+        parts += [embed.description or "", embed.title or "", (embed.footer.text or "")]
+    parts += [n.get("content", "") for n in walk(view) if n.get("type") == 10]
+    return "\n".join(parts)
 
 
 class FakeUser:
@@ -115,28 +120,37 @@ class ViewTests(unittest.TestCase):
                                          {"open": 18, "in_progress": 7, "closed_24h": 42})
         nodes = walk(view)
         body = texts(view)
+        # Classic embed with a side colour, not a Components V2 container.
+        self.assertIsInstance(view, views.discord.ui.View)
+        self.assertNotIsInstance(view, views.discord.ui.LayoutView)
+        self.assertTrue(view.is_persistent())
+        self.assertEqual(view.embed.color.value,
+                         views.discord.Colour.from_str(views.config.BRAND_COLOR).value)
+        self.assertEqual(view.embed.image.url, "attachment://ticket_dashboard_banner.png")
+        self.assertFalse([n for n in nodes if n.get("type") in (12, 17)])  # no V2 items
+        self.assertIn("## HectorHosting", body)
         self.assertIn("Select a Ticket Category", body)
         self.assertIn("Choose the option that best fits your request.", body)
         self.assertIn("Open: **18**", body)
         self.assertIn("In Progress: **7**", body)
         self.assertIn("Closed (24h): **42**", body)
-        self.assertFalse([n for n in nodes if n.get("type") == 3])  # no select menu
-        buttons = [n for n in nodes if n.get("type") == 2 and str(n.get("custom_id") or "").startswith("tdash:open:")]
-        self.assertEqual([b["custom_id"] for b in buttons],
-                         ["tdash:open:host_purchase", "tdash:open:technical_support",
-                          "tdash:open:general_support", "tdash:open:free_servers"])
-        self.assertEqual([b["label"] for b in buttons],
-                         ["Host Purchase", "Technical Support", "General Support", "Free Servers"])
-        self.assertTrue(all(not b.get("emoji") for b in buttons))  # no emoji on buttons
-        links = [n for n in nodes if n.get("type") == 2
-                 and not str(n.get("custom_id") or "").startswith("tdash:open:")]
-        self.assertEqual([(b["label"], b.get("url"), bool(b.get("disabled"))) for b in links],
+        # The divider lines inside the embed stay: header, main content, footer.
+        self.assertEqual(body.count(views.TicketDashboardView.DIVIDER), 3)
+        selects = [n for n in nodes if n.get("type") == 3]
+        self.assertEqual(len(selects), 1)
+        self.assertEqual(selects[0]["custom_id"], "tdash:category")
+        self.assertEqual(selects[0]["placeholder"], "Select a Ticket Category")
+        self.assertEqual([(o["label"], o["value"]) for o in selects[0]["options"]],
+                         [("Host Purchase", "host_purchase"),
+                          ("Technical Support", "technical_support"),
+                          ("General Support", "general_support"),
+                          ("Free Servers", "free_servers")])
+        buttons = [n for n in nodes if n.get("type") == 2]
+        self.assertFalse([b for b in buttons if str(b.get("custom_id") or "").startswith("tdash:open:")])
+        self.assertEqual([(b["label"], b.get("url"), bool(b.get("disabled"))) for b in buttons],
                          [("Website", "https://acme.example", False),
                           ("FAQ", None, True)])  # footer stays visible, no emoji
-        self.assertTrue(all(not b.get("emoji") for b in links))
-        banner = next(n for n in nodes if n.get("type") == 12)
-        self.assertEqual(banner["items"][0]["media"]["url"],
-                         "attachment://ticket_dashboard_banner.png")
+        self.assertTrue(all(not b.get("emoji") for b in buttons))
 
     def test_old_ticket_panel_is_still_available(self):
         view = views.TicketOpenPanelView(object())
@@ -203,7 +217,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
 
         service = Service()
         interaction = FakeInteraction(FakeGuild(1), FakeUser(7), values=["host_purchase"])
-        interaction.data = {"custom_id": "tdash:open:host_purchase"}
+        interaction.data = {"custom_id": "tdash:category", "values": ["host_purchase"]}
         interaction.client.tickets = service
         with mock.patch.dict(config.TICKET_GUILDS, {1: cfg}):
             view = views.TicketDashboardView(object(), cfg)
@@ -267,12 +281,15 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             rows = await self.db.ticket_dashboards(1)
             self.assertEqual([(r["channel_id"], r["message_id"]) for r in rows], [(60, 90)])
             self.assertTrue(self.channel.sent["view"].__class__ is views.TicketDashboardView)
+            self.assertEqual(self.channel.sent["embed"].image.url,
+                             "attachment://ticket_dashboard_banner.png")
             self.assertIn("file", self.channel.sent)  # banner attached
             refreshed = FakeInteraction(self.guild)
             await TicketPanel.refresh_cmd.callback(panel, refreshed)
             self.assertIn("Refreshed **1**",
                           "\n".join(texts(v["view"]) for v in refreshed.sent if "view" in v))
         self.assertEqual(len(self.edits), 1)
+        self.assertIn("embed", self.edits[0])
         self.assertEqual(self.edits[0]["attachments"][0].filename, "ticket_dashboard_banner.png")
 
     def test_commands_exist_with_expected_names(self):

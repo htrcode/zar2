@@ -921,17 +921,16 @@ class TicketDashboardView(discord.ui.LayoutView):
         if hint:
             items.append(discord.ui.TextDisplay(f"> ℹ️ {discord.utils.escape_markdown(hint)}"))
 
-        options = []
+        # Category buttons (no emoji, no select menu): one button per category.
+        category_buttons = []
         for category in getattr(self.cfg, "dashboard_categories", ()) or ():
-            options.append(discord.SelectOption(
-                label=category.label[:100], value=category.key,
-                description=(category.description or None), emoji=(category.emoji or None)))
-        if options:
-            self.category_select = discord.ui.Select(
-                custom_id="tdash:category", placeholder=title[:150],
-                min_values=1, max_values=1, options=options[:25])
-            self.category_select.callback = self.on_category
-            items.append(discord.ui.ActionRow(self.category_select))
+            button = discord.ui.Button(
+                label=category.label[:80], style=discord.ButtonStyle.primary,
+                custom_id=f"tdash:open:{category.key}"[:100])
+            button.callback = self.on_category
+            category_buttons.append(button)
+        for start in range(0, min(len(category_buttons), 25), 5):
+            items.append(discord.ui.ActionRow(*category_buttons[start:start + 5]))
 
         items.append(discord.ui.Separator())
         items.append(discord.ui.TextDisplay("**Ticket Overview**\n-# Current ticket status"))
@@ -940,13 +939,16 @@ class TicketDashboardView(discord.ui.LayoutView):
             f"🟡 In Progress: **{int(overview.get('in_progress', 0))}**   "
             f"⚪ Closed (24h): **{int(overview.get('closed_24h', 0))}**"))
 
+        # Footer link buttons: always visible, no emoji. A link with no URL yet is
+        # shown disabled until its URL is set in ticket_guilds.json.
         links = []
         for link in getattr(self.cfg, "dashboard_links", ()) or ():
-            if not link.url:
-                continue
-            links.append(discord.ui.Button(
-                label=link.label[:80], url=link.url, emoji=(link.emoji or None),
-                style=discord.ButtonStyle.link))
+            if link.url:
+                links.append(discord.ui.Button(
+                    label=link.label[:80], url=link.url, style=discord.ButtonStyle.link))
+            else:
+                links.append(discord.ui.Button(
+                    label=link.label[:80], style=discord.ButtonStyle.secondary, disabled=True))
         if links:
             items.append(discord.ui.ActionRow(*links[:5]))
         self.add_item(discord.ui.Container(*items))
@@ -964,8 +966,14 @@ class TicketDashboardView(discord.ui.LayoutView):
         if not service:
             return await ui.say(interaction, "ℹ️ Ticket system is still starting up.")
         cfg = config.tickets_for(interaction.guild)
+        key = ""
         try:
-            key = (interaction.data.get("values") or [""])[0]
+            data = interaction.data or {}
+            custom_id = str(data.get("custom_id") or "")
+            if custom_id.startswith("tdash:open:"):
+                key = custom_id.split("tdash:open:", 1)[1]
+            elif data.get("values"):
+                key = data["values"][0]
         except (AttributeError, IndexError, KeyError, TypeError):
             key = ""
         option = cfg.dashboard_category(key)

@@ -155,13 +155,14 @@ server (guild) id:
   touching the file, pass them to the command: `/ticket panel title:… description:… button:…`
   — it still only posts in the server the command runs in.
 * **New ticket dashboard** (`/ticketpanel post`, `/ticketpanel refresh`, `/ticketpanel setup`): a
-  second panel with a banner, a category menu (Host Purchase, Technical Support, General Support,
-  Free Servers), the live ticket overview (Open / In Progress / Closed 24h) and link buttons. It is
-  added next to the old panel — the old `/ticket panel` and all old commands keep working. Picking a
-  category opens a ticket in the department mapped to that option (`dashboard.categories` in
-  `ticket_guilds.json`; defaults: billing, support, tickets, free), and the ticket channel gets the
-  same dashboard as every other ticket (Claim, Move, Close, ...). Link buttons come from
-  `dashboard.links`; a link without an http(s) url is hidden. The overview counts refresh by
+  second panel with a banner, category buttons (Host Purchase, Technical Support, General Support,
+  Free Servers), the live ticket overview (Open / In Progress / Closed 24h) and footer link
+  buttons. It is added next to the old panel — the old `/ticket panel` and all old commands keep
+  working. Clicking a category opens a ticket in the department mapped to that option
+  (`dashboard.categories` in `ticket_guilds.json`; defaults: billing, support, tickets, free), and
+  the ticket channel gets the same dashboard as every other ticket (Claim, Move, Close, ...). Buttons
+  have no emoji. Link buttons come from `dashboard.links`; a link without an http(s) url is shown
+  disabled until its URL is set. The overview counts refresh by
   themselves when a ticket opens, closes, reopens or is deleted, and `/ticketpanel refresh` updates
   every posted dashboard at once.
 * Existing tickets are attached to their server on the first start (`guild_id`), numbered

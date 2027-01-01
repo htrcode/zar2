@@ -120,17 +120,20 @@ class ViewTests(unittest.TestCase):
         self.assertIn("Open: **18**", body)
         self.assertIn("In Progress: **7**", body)
         self.assertIn("Closed (24h): **42**", body)
-        select = next(n for n in nodes if n.get("type") == 3)
-        self.assertEqual(select["custom_id"], "tdash:category")
-        options = select["options"]
-        self.assertEqual([o["value"] for o in options],
-                         ["host_purchase", "technical_support", "general_support", "free_servers"])
-        self.assertEqual([o["label"] for o in options],
+        self.assertFalse([n for n in nodes if n.get("type") == 3])  # no select menu
+        buttons = [n for n in nodes if n.get("type") == 2 and str(n.get("custom_id") or "").startswith("tdash:open:")]
+        self.assertEqual([b["custom_id"] for b in buttons],
+                         ["tdash:open:host_purchase", "tdash:open:technical_support",
+                          "tdash:open:general_support", "tdash:open:free_servers"])
+        self.assertEqual([b["label"] for b in buttons],
                          ["Host Purchase", "Technical Support", "General Support", "Free Servers"])
-        self.assertIn("Buy new servers and hosting plans", options[0]["description"])
-        buttons = [n for n in nodes if n.get("type") == 2]
-        self.assertEqual([(b["label"], b.get("url")) for b in buttons],
-                         [("Website", "https://acme.example")])  # empty URLs are hidden
+        self.assertTrue(all(not b.get("emoji") for b in buttons))  # no emoji on buttons
+        links = [n for n in nodes if n.get("type") == 2
+                 and not str(n.get("custom_id") or "").startswith("tdash:open:")]
+        self.assertEqual([(b["label"], b.get("url"), bool(b.get("disabled"))) for b in links],
+                         [("Website", "https://acme.example", False),
+                          ("FAQ", None, True)])  # footer stays visible, no emoji
+        self.assertTrue(all(not b.get("emoji") for b in links))
         banner = next(n for n in nodes if n.get("type") == 12)
         self.assertEqual(banner["items"][0]["media"]["url"],
                          "attachment://ticket_dashboard_banner.png")
@@ -200,6 +203,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
 
         service = Service()
         interaction = FakeInteraction(FakeGuild(1), FakeUser(7), values=["host_purchase"])
+        interaction.data = {"custom_id": "tdash:open:host_purchase"}
         interaction.client.tickets = service
         with mock.patch.dict(config.TICKET_GUILDS, {1: cfg}):
             view = views.TicketDashboardView(object(), cfg)

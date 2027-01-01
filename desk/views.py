@@ -896,7 +896,7 @@ class TicketDashboardView(discord.ui.View):
     """
 
     BANNER_NAME = TICKET_DASHBOARD_BANNER_NAME
-    DIVIDER = "\u2501" * 24
+    DIVIDER = "\u2500" * 32  # thin line, like the separator in the old dashboard
 
     def __init__(self, bot, cfg=None, overview: dict | None = None):
         super().__init__(timeout=None)

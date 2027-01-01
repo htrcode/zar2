@@ -689,22 +689,19 @@ class TicketPanelView(discord.ui.LayoutView):
         close_btn = (btn("Reopen", "reopen", discord.ButtonStyle.success, self.on_reopen, emoji="🔓")
                      if closed else
                      btn("Close", "close", discord.ButtonStyle.danger, self.on_close, emoji="🔒"))
+        keep_open = bool(ticket.get("keep_open"))
+        keep_btn = btn("Keep Open: ON" if keep_open else "Keep Open: OFF", "keepopen",
+                       discord.ButtonStyle.success if keep_open else discord.ButtonStyle.secondary,
+                       self.on_keep_open, disabled=closed, emoji="📌")
         row2 = discord.ui.ActionRow(
-            btn("Add Note", "note", discord.ButtonStyle.secondary, self.on_note, emoji="📝"),
             btn("Transcript", "transcript", discord.ButtonStyle.secondary, self.on_transcript, emoji="📄"),
-            btn("Sales", "sales", discord.ButtonStyle.secondary, self.on_sales,
-                disabled=deal is None, emoji="📈"),
+            keep_btn,
             close_btn,
             btn("Move", "move", discord.ButtonStyle.secondary, self.on_move, disabled=closed, emoji="📂"),
         )
-        priority = discord.ui.Select(
-            custom_id=f"ticket:priority:{ticket['id']}", placeholder="Priority", disabled=closed,
-            options=[discord.SelectOption(label=p.title(), value=p, emoji=PRIORITY_ICON[p],
-                                          default=p == ticket["priority"]) for p in TICKET_PRIORITIES])
-        priority.callback = self.on_priority
         fields, more = ticket_blocks(ticket, deal, invoice, notes, parent, category)
         items = ui.card_items(f"Ticket {ticket_number(ticket['id'])}", fields, more,
-                              rows=[row1, row2, discord.ui.ActionRow(priority)])
+                              rows=[row1, row2])
         self.add_item(discord.ui.Container(*items))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -730,15 +727,15 @@ class TicketPanelView(discord.ui.LayoutView):
             return await interaction.response.edit_message(view=await build_ticket_view(self.bot, self.ticket_id))
         await interaction.response.defer()
 
-    async def on_priority(self, interaction: discord.Interaction):
+    async def on_keep_open(self, interaction: discord.Interaction):
+        """Staff toggle: stop the 24-hour auto-close, or let it run again."""
         if not await self._staff(interaction):
             return
-        value = interaction.data["values"][0]
         ticket = await self.bot.db.get_ticket(self.ticket_id)
-        if value not in TICKET_PRIORITIES or not ticket or ticket["status"] == "closed":
-            return await ui.say(interaction, "ℹ️ This ticket is closed.")
-        if ticket["priority"] != value:
-            await self.bot.db.set_ticket_priority(interaction.user.id, self.ticket_id, value)
+        if not ticket or ticket["status"] == "closed":
+            return await ui.say(interaction, "ℹ️ This ticket is closed. Reopen it first.")
+        await self.bot.db.set_ticket_keep_open(interaction.user.id, self.ticket_id,
+                                               not bool(ticket.get("keep_open")))
         await self._ack(interaction)
 
     async def on_move(self, interaction: discord.Interaction):

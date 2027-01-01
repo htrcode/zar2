@@ -216,7 +216,7 @@ class ViewTests(unittest.TestCase):
         ids = {n.get("custom_id") for n in walk(view)}
         self.assertIn("ticketopen:create", ids)
 
-    def test_ticket_channel_dashboard_has_no_linked_ticket_button(self):
+    def test_ticket_channel_dashboard_buttons(self):
         ticket = {"id": 1, "subject": "x", "kind": "support", "priority": "normal",
                   "status": "open", "client_discord_id": 7, "client_name": "Bibi",
                   "claimed_by": None, "opened_by": 1, "created_at": "2026-01-01",
@@ -224,12 +224,18 @@ class ViewTests(unittest.TestCase):
         view = views.TicketPanelView(object(), ticket)
         nodes = walk(view)
         labels = [n.get("label") for n in nodes if n.get("type") == 2]
-        self.assertNotIn("Linked Ticket", labels)
-        for label in ("Add Note", "Sales", "Create Invoice", "Delete", "Close", "Move"):
+        # Linked Ticket, Add Note, Sales and the Priority menu are removed.
+        for gone in ("Linked Ticket", "Add Note", "Sales"):
+            self.assertNotIn(gone, labels)
+        self.assertFalse([n for n in nodes if n.get("type") == 3])  # no priority select
+        for label in ("Create Invoice", "Delete", "Transcript", "Keep Open: OFF", "Close", "Move"):
             self.assertIn(label, labels)
-        selects = [n for n in nodes if n.get("type") == 3]
-        self.assertEqual(len(selects), 1)
-        self.assertEqual(selects[0]["custom_id"], "ticket:priority:1")
+        ids = {n.get("custom_id") for n in nodes if n.get("type") == 2}
+        self.assertIn("ticket:keepopen:1", ids)
+        self.assertNotIn("ticket:priority:1", ids)
+        held = views.TicketPanelView(object(), {**ticket, "keep_open": 1})
+        held_labels = [n.get("label") for n in walk(held) if n.get("type") == 2]
+        self.assertIn("Keep Open: ON", held_labels)
 
 
 class DatabaseTests(unittest.IsolatedAsyncioTestCase):
@@ -270,6 +276,43 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.db.ticket_dashboards(2), [])
         await self.db.remove_ticket_dashboard(row_id)
         self.assertEqual(await self.db.ticket_dashboards(1), [])
+
+    async def test_auto_close_and_auto_delete_queries_and_keep_open(self):
+        old = await self.db.create_ticket(1, subject="old", kind="support", priority="normal",
+                                          client_discord_id=7, client_name="Bibi", channel_id=601,
+                                          guild_id=1)
+        kept = await self.db.create_ticket(1, subject="kept", kind="support", priority="normal",
+                                           client_discord_id=7, client_name="Bibi", channel_id=602,
+                                           guild_id=1)
+        fresh = await self.db.create_ticket(1, subject="fresh", kind="support", priority="normal",
+                                            client_discord_id=7, client_name="Bibi", channel_id=603,
+                                            guild_id=1)
+        await self.db.conn.execute(
+            "UPDATE tickets SET created_at=datetime('now','-25 hours') WHERE id IN (?,?)", (old, kept))
+        await self.db.conn.commit()
+        await self.db.set_ticket_keep_open(1, kept, True)
+        due = [r["id"] for r in await self.db.tickets_due_auto_close(24, 1)]
+        self.assertEqual(due, [old])
+        self.assertEqual(await self.db.tickets_due_auto_close(24, 2), [])
+        self.assertNotIn(fresh, due)
+        # Closed tickets become due for deletion 12 hours after closing.
+        await self.db.set_ticket_status(1, old, "closed", "done")
+        self.assertEqual(await self.db.tickets_due_auto_delete(12, 1), [])
+        await self.db.conn.execute(
+            "UPDATE tickets SET closed_at=datetime('now','-13 hours') WHERE id=?", (old,))
+        await self.db.conn.commit()
+        self.assertEqual([r["id"] for r in await self.db.tickets_due_auto_delete(12, 1)], [old])
+        await self.db.mark_ticket_channel_deleted(old)
+        self.assertEqual(await self.db.tickets_due_auto_delete(12, 1), [])
+
+    def test_lifecycle_settings_defaults_and_parsing(self):
+        default = config._parse_guild_tickets(1, {"categories": {"tickets": 10}})
+        self.assertEqual((default.auto_close_hours, default.closed_delete_hours), (24, 12))
+        custom = config._parse_guild_tickets(1, {
+            "categories": {"tickets": 10}, "transcript_channel_id": 88,
+            "auto_close_hours": 6, "closed_delete_hours": 3})
+        self.assertEqual(custom.transcript_channel_id, 88)
+        self.assertEqual((custom.auto_close_hours, custom.closed_delete_hours), (6, 3))
 
 
 class FlowTests(unittest.IsolatedAsyncioTestCase):

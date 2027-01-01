@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy this file to ticket_guilds.json and replace every value with the real id from YOUR server. Keys are Discord server (guild) ids. A server that is not listed here cannot open or manage tickets. Category keys: tickets, billing, support, partnership, recruitment, active, outdated, followup, free. The panel_* keys are the wording of that server's old public ticket panel (use \\n for line breaks). The dashboard block configures the new ticket dashboard (/ticketpanel post): channel_id, banner (a local image file or an http(s) image URL; omit it for the bundled banner), brand, tagline, heading, hint, offers (shown on every category's confirmation card), faq (the hidden text the FAQ button sends), categories (label, description, emoji, department, kind, terms) and links (label, url, emoji). The FAQ link is a button that shows the configured faq text to the member only, so it needs no url. Leave emoji out for no emoji. A link button without an http(s) url is shown disabled. After editing, run /ticketpanel refresh to update the posted dashboards without posting the panel again.",
+  "_comment": "Copy this file to ticket_guilds.json and replace every value with the real id from YOUR server. Keys are Discord server (guild) ids. A server that is not listed here cannot open or manage tickets. Category keys: tickets, billing, support, partnership, recruitment, active, outdated, followup, free. The panel_* keys are the wording of that server's old public ticket panel (use \\n for line breaks). The dashboard block configures the new ticket dashboard (/ticketpanel post): channel_id, banner (a local image file or an http(s) image URL; omit it for the bundled banner), brand, tagline, heading, hint, offers (shown on every category's confirmation card), faq (the hidden text the FAQ button sends), categories (label, description, emoji, department, kind, terms) and links (label, url, emoji). The FAQ link is a button that shows the configured faq text to the member only, so it needs no url. Leave emoji out for no emoji. A link button without an http(s) url is shown disabled. After editing, run /ticketpanel refresh to update the posted dashboards without posting the panel again. Lifecycle settings: closed_category_id (where closed tickets move), transcript_channel_id (permanent transcript archive with the ticket ID), auto_close_hours (default 24: open tickets close this many hours after creation unless staff click Keep Open), closed_delete_hours (default 12: closed ticket channels are deleted fully this many hours after closing).",
   "000000000000000000": {
     "name": "First server",
     "panel_channel_id": 0,
@@ -9,6 +9,7 @@
     "staff_role_ids": [],
     "cross_department_role_ids": [],
     "log_channel_id": 0,
+    "transcript_channel_id": 0,
     "closed_category_id": 0,
     "prefix": "ticket",
     "closed_prefix": "closed",
@@ -95,7 +96,9 @@
           "label": "FAQ"
         }
       }
-    }
+    },
+    "auto_close_hours": 24,
+    "closed_delete_hours": 12
   },
   "1248635413179142288": {
     "name": "HTR HOST",
@@ -110,6 +113,7 @@
       1306187155147849790
     ],
     "log_channel_id": 0,
+    "transcript_channel_id": 0,
     "closed_category_id": 0,
     "prefix": "ticket",
     "closed_prefix": "closed",
@@ -196,6 +200,8 @@
           "label": "FAQ"
         }
       }
-    }
+    },
+    "auto_close_hours": 24,
+    "closed_delete_hours": 12
   }
 }

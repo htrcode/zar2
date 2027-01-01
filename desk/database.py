@@ -351,7 +351,8 @@ NEW_COLUMNS = {
                 "remarks": "TEXT", "recorded_by": "TEXT", "void_reason": "TEXT",
                 "voided_at": "TEXT"},
     "tickets": {"purchase_completed_at": "TEXT", "panel_message_id": "INTEGER",
-                "company_id": "TEXT", "guild_id": "INTEGER", "guild_seq": "INTEGER"},
+                "company_id": "TEXT", "guild_id": "INTEGER", "guild_seq": "INTEGER",
+                "keep_open": "INTEGER NOT NULL DEFAULT 0", "channel_deleted_at": "TEXT"},
     "ticket_notes": {"guild_id": "INTEGER"},
     "audit_log": {"guild_id": "INTEGER"},
     "invoice_items": {
@@ -1008,6 +1009,48 @@ class Database:
     async def remove_ticket_dashboard(self, dashboard_id: int) -> None:
         async with self.lock:
             await self.conn.execute("DELETE FROM ticket_dashboards WHERE id=?", (dashboard_id,))
+            await self.conn.commit()
+
+    async def set_ticket_keep_open(self, actor_id, ticket_id, keep: bool):
+        """Staff hold: keep an open ticket out of the 24-hour auto-close."""
+        async with self.lock:
+            await self.conn.execute(
+                "UPDATE tickets SET keep_open=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (1 if keep else 0, ticket_id),
+            )
+            await self._audit(actor_id, "ticket.keep_open", "ticket", ticket_id, {"keep_open": bool(keep)})
+            await self.conn.commit()
+        await self._touch(ticket_id=ticket_id)
+
+    async def tickets_due_auto_close(self, hours: int, guild_id: int | None = None):
+        """Open tickets created at least ``hours`` ago that staff did not mark keep-open."""
+        sql = """SELECT * FROM tickets WHERE status!='closed' AND COALESCE(keep_open,0)=0
+                 AND datetime(created_at) <= datetime('now', ?)"""
+        params: list = [f"-{max(int(hours), 1)} hours"]
+        if guild_id:
+            sql += " AND guild_id=?"
+            params.append(guild_id)
+        sql += " ORDER BY created_at ASC, id ASC"
+        return [dict(r) for r in await self.fetchall(sql, params)]
+
+    async def tickets_due_auto_delete(self, hours: int, guild_id: int | None = None):
+        """Closed tickets whose channel still exists at least ``hours`` after closing."""
+        sql = """SELECT * FROM tickets WHERE status='closed' AND channel_id IS NOT NULL
+                 AND channel_deleted_at IS NULL AND closed_at IS NOT NULL
+                 AND datetime(closed_at) <= datetime('now', ?)"""
+        params: list = [f"-{max(int(hours), 1)} hours"]
+        if guild_id:
+            sql += " AND guild_id=?"
+            params.append(guild_id)
+        sql += " ORDER BY closed_at ASC, id ASC"
+        return [dict(r) for r in await self.fetchall(sql, params)]
+
+    async def mark_ticket_channel_deleted(self, ticket_id: int):
+        """Remember that the ticket channel is gone so it is never deleted twice."""
+        async with self.lock:
+            await self.conn.execute(
+                "UPDATE tickets SET channel_deleted_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP "
+                "WHERE id=?", (ticket_id,))
             await self.conn.commit()
 
     async def stale_tickets(self, days: int, guild_id: int | None = None):

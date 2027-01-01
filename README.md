@@ -209,7 +209,7 @@ Itemised item line: `name | quantity | unit price | type=VPS; server=Hector-VPS-
 **Tickets** (`/ticket ...`): `open`, `panel`, `setup`, `sync`, `info`, `list`, `claim`, `add`, `remove`, `grant`, `revoke`, `assign`, `note`, `priority`, `company`, `close`, `reopen`, `transcript`, `dashboard`.
 **New ticket dashboard** (`/ticketpanel ...`): `post`, `refresh`, `setup`.
 All of them use the ticket setup of the server the command runs in (`ticket_guilds.json`, or the flat `TICKET_*` settings when that file is absent).
-Panels have buttons: Claim, Create Invoice, Add Note, Transcript, Sales, Close/Reopen and Move, plus the Priority menu.
+Panels have buttons: Claim, Create Invoice, Delete, Transcript, Keep Open (toggle), Close/Reopen and Move.
 The dashboard shows the category, subject, client, status, priority and history — not the ticket type, the
 financial company or the sales-pipeline line (companies belong to the invoice / finance flows, `/ticket company`
 still files a ticket under one, and the **Sales** button opens the deal).
@@ -218,6 +218,13 @@ the same channel moves with its messages, history and owner, the reason is saved
 (including who moved it) and in the move history, the destination department gains access while the previous one
 loses it, and the dashboard refreshes in place. There is one ticket-movement action — no separate "Complete Purchase".
 The destination list is the server's configured categories, so **Free Users** (below) is a move target like any other.
+**Ticket lifecycle**: every open ticket is closed automatically 24 hours after it was created
+(`auto_close_hours` in `ticket_guilds.json`). Staff can click **Keep Open** on the dashboard to stop
+this for one ticket; click it again to let auto-close run. Closed tickets move to the
+`closed_category_id` category, and their channel is deleted fully 12 hours after closing
+(`closed_delete_hours`). The transcript is saved locally and sent with its ticket ID (for example
+`ticket-0001.txt`) to `transcript_channel_id` (it falls back to the log channel when unset) so it is
+kept long-term. The bot checks these timers every 5 minutes.
 `/ticket company` files a ticket under a company; invoices raised from that ticket preselect it, and
 moving the ticket between Discord categories never changes it.
 

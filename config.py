@@ -114,7 +114,10 @@ TICKET_FREE_USERS_STAFF_ROLE_IDS = "1306187155147849790"  # "Free Users"
 # the ticket owner always keep access too.
 TICKET_CROSS_DEPARTMENT_ROLE_IDS = "1306187155147849790"
 
-TICKET_LOG_CHANNEL_ID = 0  # transcripts, close/reopen logs, stale-ticket digest
+TICKET_LOG_CHANNEL_ID = 0  # close/reopen logs, stale-ticket digest
+TICKET_TRANSCRIPT_CHANNEL_ID = 0  # long-term transcript archive (falls back to the log channel)
+TICKET_AUTO_CLOSE_HOURS = 24  # open tickets are closed this many hours after creation (unless kept open)
+TICKET_CLOSED_DELETE_HOURS = 12  # closed tickets are deleted this many hours after they were closed
 TICKET_PREFIX = "ticket"
 TICKET_CLOSED_PREFIX = "closed"
 TICKET_STALE_DAYS = 3  # tickets idle this long show up as stale
@@ -280,6 +283,10 @@ ALL_DEPARTMENT_ROLE_IDS: List[int] = sorted({rid for ids in TICKET_DEPARTMENT_RO
                                              for rid in ids})
 TICKET_STAFF_ROLE_IDS: List[int] = _ids("TICKET_STAFF_ROLE_IDS", TICKET_STAFF_ROLE_IDS) or STAFF_ROLE_IDS
 TICKET_LOG_CHANNEL_ID: Optional[int] = _one("TICKET_LOG_CHANNEL_ID", TICKET_LOG_CHANNEL_ID) or LOG_CHANNEL_ID
+TICKET_TRANSCRIPT_CHANNEL_ID: Optional[int] = _one("TICKET_TRANSCRIPT_CHANNEL_ID",
+                                                    TICKET_TRANSCRIPT_CHANNEL_ID)
+TICKET_AUTO_CLOSE_HOURS: int = max(1, _number("TICKET_AUTO_CLOSE_HOURS", TICKET_AUTO_CLOSE_HOURS))
+TICKET_CLOSED_DELETE_HOURS: int = max(1, _number("TICKET_CLOSED_DELETE_HOURS", TICKET_CLOSED_DELETE_HOURS))
 TICKET_PREFIX: str = _text("TICKET_PREFIX", TICKET_PREFIX)
 TICKET_CLOSED_PREFIX: str = _text("TICKET_CLOSED_PREFIX", TICKET_CLOSED_PREFIX)
 TICKET_STALE_DAYS: int = _number("TICKET_STALE_DAYS", TICKET_STALE_DAYS)
@@ -487,6 +494,7 @@ class GuildTickets:
     staff_role_ids: tuple = ()
     cross_department_role_ids: tuple = ()
     log_channel_id: Optional[int] = None
+    transcript_channel_id: Optional[int] = None
     closed_category_id: Optional[int] = None
     panel_channel_id: Optional[int] = None
     panel_title: str = TICKET_PANEL_TITLE
@@ -507,6 +515,8 @@ class GuildTickets:
     closed_prefix: str = "closed"
     stale_days: int = 3
     max_open_per_user: int = 3
+    auto_close_hours: int = 24
+    closed_delete_hours: int = 12
     source: str = "config.py"
 
     @property
@@ -594,6 +604,7 @@ def _flat_tickets(guild_id: Optional[int]) -> GuildTickets:
         staff_role_ids=tuple(sorted(set(TICKET_STAFF_ROLE_IDS) | set(STAFF_ROLE_IDS))),
         cross_department_role_ids=tuple(TICKET_CROSS_DEPARTMENT_ROLE_IDS),
         log_channel_id=TICKET_LOG_CHANNEL_ID,
+        transcript_channel_id=TICKET_TRANSCRIPT_CHANNEL_ID,
         closed_category_id=TICKET_CLOSED_CATEGORY_ID,
         panel_title=TICKET_PANEL_TITLE,
         panel_description=TICKET_PANEL_DESCRIPTION,
@@ -603,6 +614,8 @@ def _flat_tickets(guild_id: Optional[int]) -> GuildTickets:
         closed_prefix=TICKET_CLOSED_PREFIX,
         stale_days=TICKET_STALE_DAYS,
         max_open_per_user=TICKET_MAX_OPEN_PER_USER,
+        auto_close_hours=TICKET_AUTO_CLOSE_HOURS,
+        closed_delete_hours=TICKET_CLOSED_DELETE_HOURS,
         source="config.py",
     )
 
@@ -628,9 +641,11 @@ def _parse_guild_tickets(guild_id: int, raw: dict) -> GuildTickets:
     try:
         stale_days = int(raw.get("stale_days", TICKET_STALE_DAYS))
         max_open = int(raw.get("max_open_per_user", TICKET_MAX_OPEN_PER_USER))
+        auto_close_hours = int(raw.get("auto_close_hours", TICKET_AUTO_CLOSE_HOURS))
+        closed_delete_hours = int(raw.get("closed_delete_hours", TICKET_CLOSED_DELETE_HOURS))
     except (TypeError, ValueError):
-        raise RuntimeError(f"ticket_guilds.json: stale_days and max_open_per_user must be numbers "
-                           f"(server {guild_id}).")
+        raise RuntimeError(f"ticket_guilds.json: stale_days, max_open_per_user, auto_close_hours and "
+                           f"closed_delete_hours must be numbers (server {guild_id}).")
     return GuildTickets(
         guild_id=guild_id,
         name=str(raw.get("name") or f"server {guild_id}")[:80],
@@ -639,6 +654,7 @@ def _parse_guild_tickets(guild_id: int, raw: dict) -> GuildTickets:
         staff_role_ids=tuple(_as_ids(raw.get("staff_role_ids"))),
         cross_department_role_ids=tuple(_as_ids(raw.get("cross_department_role_ids"))),
         log_channel_id=_first_id(raw.get("log_channel_id")),
+        transcript_channel_id=_first_id(raw.get("transcript_channel_id")),
         closed_category_id=_first_id(raw.get("closed_category_id")),
         panel_channel_id=_first_id(raw.get("panel_channel_id")),
         panel_title=str(raw.get("panel_title") or TICKET_PANEL_TITLE)[:256],
@@ -649,6 +665,8 @@ def _parse_guild_tickets(guild_id: int, raw: dict) -> GuildTickets:
         closed_prefix=str(raw.get("closed_prefix") or TICKET_CLOSED_PREFIX)[:20],
         stale_days=max(stale_days, 1),
         max_open_per_user=max(max_open, 0),
+        auto_close_hours=max(auto_close_hours, 1),
+        closed_delete_hours=max(closed_delete_hours, 1),
         source="ticket_guilds.json",
     )
 

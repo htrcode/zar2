@@ -136,7 +136,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.service.stale_digest.cancel)
         self.logged = mock.AsyncMock()
         self.service._log = self.logged
-        self.guild = types.SimpleNamespace(id=GUILD)
+        self.guild = types.SimpleNamespace(id=GUILD, me=Staff(99))
         self.channel = self.bot.channels[7001] = FakeChannel(7001)
         self.ticket_id = await self.db.create_ticket(
             1, subject="VPS order", kind="purchase", priority="normal", client_discord_id=2, client_name="Cat",
@@ -319,6 +319,36 @@ class PanelUpgradeTests(Base):
         self.service.refresh_dashboard = mock.AsyncMock(side_effect=RuntimeError("boom"))
         with mock.patch("desk.tickets.PANEL_UPGRADE_DELAY", 0), self.assertLogs("invoice-bot.tickets", "ERROR"):
             await self.service._upgrade_panels()
+
+
+class LifecycleTests(Base):
+    async def test_auto_close_skips_kept_open_and_auto_delete_handles_closed(self):
+        cfg = config._parse_guild_tickets(
+            GUILD, {"categories": {"tickets": 111},
+                   "auto_close_hours": 24, "closed_delete_hours": 12})
+        kept = await self.db.create_ticket(1, subject="kept", kind="support", priority="normal",
+                                           client_discord_id=2, client_name="Cat", channel_id=7002,
+                                           guild_id=GUILD)
+        await self.db.conn.execute(
+            "UPDATE tickets SET created_at=datetime('now','-25 hours') WHERE id IN (?,?)",
+            (self.ticket_id, kept))
+        await self.db.conn.commit()
+        await self.db.set_ticket_keep_open(1, kept, True)
+        self.service.close_ticket = mock.AsyncMock(return_value={})
+        self.service.delete_ticket = mock.AsyncMock(return_value={})
+        with mock.patch.dict(config.TICKET_GUILDS, {GUILD: cfg}):
+            self.assertEqual(await self.service.auto_close_due(self.guild), 1)
+            closed_ids = [c.args[1] for c in self.service.close_ticket.await_args_list]
+            self.assertEqual(closed_ids, [self.ticket_id])              # kept ticket stays open
+            self.assertEqual(self.service.delete_ticket.await_count, 0)  # not closed yet
+            await self.db.set_ticket_status(1, self.ticket_id, "closed", "done")
+            await self.db.conn.execute(
+                "UPDATE tickets SET closed_at=datetime('now','-13 hours') WHERE id=?", (self.ticket_id,))
+            await self.db.conn.commit()
+            self.assertEqual(await self.service.auto_delete_due(self.guild), 1)
+            call = self.service.delete_ticket.await_args
+            self.assertEqual(call.args[1], self.ticket_id)
+            self.assertTrue(call.kwargs["system"])
 
 
 if __name__ == "__main__":

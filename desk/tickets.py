@@ -15,7 +15,7 @@ import config
 import ui
 from desk.database import ticket_number
 from desk.utils import (TICKET_KINDS, TICKET_PRIORITIES, company_choices, days_since, fmt, is_staff,
-                   is_ticket_staff, now_iso, safe_channel_name, staff_interaction_check, to_cents)
+                   is_ticket_staff, now_iso, safe_channel_name, staff_interaction_check, to_cents, today)
 from desk.views import (DeleteTicketModal, TicketDashboardView, TicketOpenPanelView, build_ticket_view,
                         simple_card)
 
@@ -48,6 +48,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         self._tasks: set = set()
         self._deleting: set[int] = set()   # tickets being deleted right now
         self._upgraded = False             # the start-up dashboard refresh has run
+        self._last_digest_day = None       # date of the last stale-ticket digest
         self._staff_users: dict[int, set[int]] = {}   # server id -> members given access with /ticket grant
         self._blocked_users: dict[int, set[int]] = {}   # server id -> members blocked with /ticket revoke
         self.stale_digest.start()
@@ -153,6 +154,8 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             issues.append(f"Panel channel `{cfg.panel_channel_id}` is not in this server.")
         if cfg.log_channel_id and guild.get_channel(cfg.log_channel_id) is None:
             issues.append(f"Log channel `{cfg.log_channel_id}` is not in this server.")
+        if cfg.transcript_channel_id and guild.get_channel(cfg.transcript_channel_id) is None:
+            issues.append(f"Transcript channel `{cfg.transcript_channel_id}` is not in this server.")
         return issues
 
     @staticmethod
@@ -753,6 +756,31 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         card = ui.file_card(f"Transcript · {ticket_number(ticket_id)}", "", name)
         await interaction.followup.send(view=card, file=discord.File(path, filename=name), ephemeral=True)
 
+    async def _archive_transcript(self, ticket_id: int, guild_id: int | None, path: str | None):
+        """Keep a permanent copy of the transcript in the server's transcript channel."""
+        if not path or not os.path.exists(path) or not guild_id:
+            return
+        cfg = config.tickets_for(guild_id)
+        channel_id = cfg.transcript_channel_id or cfg.log_channel_id
+        if not channel_id:
+            return
+        channel = self.bot.get_channel(channel_id)
+        if channel is None:
+            return
+        if getattr(getattr(channel, "guild", None), "id", guild_id) != guild_id:
+            log.warning("Transcript channel %s is not in server %s: not posting there", channel_id, guild_id)
+            return
+        name = os.path.basename(path)
+        ticket = await self.bot.db.get_ticket(ticket_id) or {}
+        body = "\n".join([ui._field("Ticket ID", ticket_number(ticket_id)),
+                          ui._field("Client Name", ticket.get("client_name") or "—"),
+                          ui._field("Subject", (ticket.get("subject") or "—")[:200])])
+        try:
+            await channel.send(view=ui.file_card(f"Transcript · {ticket_number(ticket_id)}", body, name),
+                               file=discord.File(path, filename=name))
+        except (discord.HTTPException, OSError):
+            log.exception("Could not archive the transcript of ticket %s", ticket_id)
+
     async def close_ticket(self, guild: discord.Guild, ticket_id: int, actor, reason: str = "") -> dict:
         ticket = await self.bot.db.get_ticket(ticket_id)
         if not ticket:
@@ -796,6 +824,8 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                        ui._field("Client Name", ticket["client_name"]),
                        ui._field("Type", ticket["kind"]),
                        ui._field("Reason", reason or "—")]), transcript, guild_id=guild.id)
+        if cfg.transcript_channel_id:
+            await self._archive_transcript(ticket_id, guild.id, transcript)
         return await self.bot.db.get_ticket(ticket_id)
 
     async def reopen_ticket(self, guild: discord.Guild, ticket_id: int, actor) -> dict:
@@ -1152,7 +1182,8 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             guild_id=guild.id)
         return updated, failed
 
-    async def delete_ticket(self, guild: discord.Guild, ticket_id: int, actor, reason: str = "") -> dict:
+    async def delete_ticket(self, guild: discord.Guild, ticket_id: int, actor, reason: str = "",
+                            system: bool = False) -> dict:
         """Delete a ticket's channel for good, keeping everything that matters.
 
         The transcript is saved first and the channel is only deleted if the whole conversation made it
@@ -1163,8 +1194,9 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         ticket = await self.bot.db.get_ticket(ticket_id)
         if not ticket:
             raise ValueError("Ticket not found.")
+        cfg = config.tickets_for(guild)
         channel = await self._channel(ticket.get("channel_id"))
-        if not self.can_manage(actor, guild, self.department_of(channel) if channel else None):
+        if not system and not self.can_manage(actor, guild, self.department_of(channel) if channel else None):
             raise ValueError("This ticket belongs to another department, so you cannot delete it.")
         if ticket_id in self._deleting:
             raise ValueError("That ticket is already being deleted.")
@@ -1190,6 +1222,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                     raise ValueError("I need the Manage Channels permission to delete this channel.") from e
                 except discord.HTTPException as e:
                     raise ValueError(f"Discord would not delete the channel ({e}).") from e
+            await self.bot.db.mark_ticket_channel_deleted(ticket_id)
             note = f"Deleted by {actor}" + (f": {reason}" if reason else "")
             await self.bot.db.set_ticket_status(actor.id, ticket_id, "closed", note, transcript)
             await self.bot.db.log_audit(actor.id, "ticket.delete", "ticket", ticket_id,
@@ -1201,6 +1234,8 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                            ui._field("Client Name", ticket["client_name"]),
                            ui._field("Type", ticket["kind"]),
                            ui._field("Reason", reason or "—")]), transcript, guild_id=guild.id)
+            if cfg.transcript_channel_id:
+                await self._archive_transcript(ticket_id, guild.id, transcript)
         finally:
             self._deleting.discard(ticket_id)
             self._rendered.pop(ticket_id, None)
@@ -1498,6 +1533,10 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                      f"button *{discord.utils.escape_markdown(cfg.panel_button)}*")
         if cfg.log_channel_id:
             lines.append(f"• Log channel → <#{cfg.log_channel_id}>")
+        if cfg.transcript_channel_id:
+            lines.append(f"• Transcript archive → <#{cfg.transcript_channel_id}>")
+        lines.append(f"• Auto-close after {cfg.auto_close_hours}h · delete closed tickets after "
+                     f"{cfg.closed_delete_hours}h")
         if issues:
             lines += ["", "**Needs fixing**"] + [f"• {issue}" for issue in issues]
         else:
@@ -1773,8 +1812,50 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                                                 ephemeral=True)
 
     # ------------------------------------------------------------------ background
-    @tasks.loop(hours=24)
+    async def auto_close_due(self, guild: discord.Guild) -> int:
+        """Close open tickets older than the auto-close limit unless staff kept them open."""
+        cfg = config.tickets_for(guild)
+        actor = getattr(guild, "me", None) or getattr(self.bot, "user", None)
+        if not cfg.configured or actor is None:
+            return 0
+        closed = 0
+        for row in await self.bot.db.tickets_due_auto_close(cfg.auto_close_hours, getattr(guild, "id", None)):
+            try:
+                await self.close_ticket(guild, row["id"], actor,
+                                        f"Auto-closed after {cfg.auto_close_hours} hours")
+                closed += 1
+            except ValueError:
+                continue  # already closed
+            except (discord.HTTPException, OSError):
+                log.exception("Auto-close failed for ticket %s", row["id"])
+        return closed
+
+    async def auto_delete_due(self, guild: discord.Guild) -> int:
+        """Delete closed ticket channels older than the closed-delete limit."""
+        cfg = config.tickets_for(guild)
+        actor = getattr(guild, "me", None) or getattr(self.bot, "user", None)
+        if not cfg.configured or actor is None:
+            return 0
+        deleted = 0
+        for row in await self.bot.db.tickets_due_auto_delete(cfg.closed_delete_hours, getattr(guild, "id", None)):
+            try:
+                await self.delete_ticket(guild, row["id"], actor,
+                                         f"Closed for more than {cfg.closed_delete_hours} hours",
+                                         system=True)
+                deleted += 1
+            except ValueError as e:
+                log.warning("Auto-delete skipped ticket %s: %s", row["id"], e)
+            except (discord.HTTPException, OSError):
+                log.exception("Auto-delete failed for ticket %s", row["id"])
+        return deleted
+
+    @tasks.loop(minutes=5)
     async def stale_digest(self):
+        await self._housekeep()
+        day = today()
+        if self._last_digest_day == day:
+            return
+        self._last_digest_day = day
         for guild in list(getattr(self.bot, "guilds", ()) or ()):
             try:
                 cfg = config.tickets_for(guild)
@@ -1794,6 +1875,15 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             except Exception:
                 log.exception("Stale ticket digest failed for server %s", getattr(guild, "id", "?"))
 
+    async def _housekeep(self):
+        """Close tickets older than 24h and delete closed channels older than 12h."""
+        for guild in list(getattr(self.bot, "guilds", ()) or ()):
+            try:
+                await self.auto_close_due(guild)
+                await self.auto_delete_due(guild)
+            except Exception:
+                log.exception("Ticket housekeeping failed for server %s", getattr(guild, "id", "?"))
+
     @stale_digest.before_loop
     async def _wait_ready(self):
         await self.bot.wait_until_ready()
@@ -1806,6 +1896,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
             if not ticket or ticket["status"] == "closed" or ticket["id"] in self._deleting:
                 return  # (a delete started with /ticket delete is recorded by delete_ticket itself)
             actor_id = self.bot.user.id if self.bot.user else 0
+            await self.bot.db.mark_ticket_channel_deleted(ticket["id"])
             await self.bot.db.set_ticket_status(actor_id, ticket["id"], "closed", "Channel deleted")
             await self._log(f"Ticket closed · {ticket_number(ticket['id'])}",
                             "The ticket channel was deleted, so the ticket was marked closed.",

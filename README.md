@@ -228,6 +228,38 @@ kept long-term. The bot checks these timers every 5 minutes.
 `/ticket company` files a ticket under a company; invoices raised from that ticket preselect it, and
 moving the ticket between Discord categories never changes it.
 
+### Keyword auto-responder (selected channels only)
+
+When a member writes a keyword, the bot replies with your message — but **only in the channels you
+select**. Set the `auto_responder` block in that server's `ticket_guilds.json`:
+
+```json
+"auto_responder": {
+  "channel_ids": [111111111111111111, 222222222222222222],
+  "cooldown_seconds": 10,
+  "rules": {
+    "fpanel": {"keywords": ["fpanel", "free panel"],
+              "response": "Here is the Free Panel: https://your-free-panel-link"},
+    "status": {"response": "Check our status page: https://your-status-page"}
+  }
+}
+```
+
+* `channel_ids` is the list of channels where auto-replies may be sent. Leave it empty (or omit the
+  block) and the bot replies nowhere. A rule can set its own `channel_ids` to answer in other
+  channels instead.
+* `rules`: every key is a keyword, its `response` is the reply text. Use `keywords` (a list) to make
+  several keywords send the same reply. Keywords are matched as whole words, case-insensitive, so
+  `fpanel` answers `fpanel` and `fpanel?` but not `myfpanel`. When several keywords match, the
+  longest one wins and the member gets one reply.
+* Replies can use `{user}` (mentions the member), `{channel}`, `{server}`, and `{link:free_panel}`
+  (inserts that dashboard link's URL from `dashboard.links`).
+* `cooldown_seconds` (default 10, 0 = off) is the shortest gap between two replies to the same
+  keyword in one channel, so the bot does not spam.
+* The bot ignores its own messages and other bots. Run `/ticketpanel refresh` after editing — no
+  restart needed. With no `ticket_guilds.json`, set `AUTO_RESPONDER_CHANNEL_IDS` and
+  `AUTO_RESPONDER_RULES` in `config.py` instead.
+
 **Sales pipeline** (`/sales ...`): `pipeline`, `list`, `deal`, `ticket`, `add`, `stage`, `followup`, `note`, `won`, `lost`, `due`.
 Purchase / enquiry tickets create deals automatically; invoices move them to Quoted, full payment marks them Won.
 A due follow-up posts its reminder only in `SALES_CHANNEL_ID`. Ticket channels, in any category (including the

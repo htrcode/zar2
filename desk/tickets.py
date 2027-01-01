@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from dataclasses import replace
 from typing import Optional
 
@@ -47,6 +48,7 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         self._moved: dict[int, Optional[str]] = {}  # category name just applied (gateway cache may lag)
         self._tasks: set = set()
         self._deleting: set[int] = set()   # tickets being deleted right now
+        self._auto_reply_last: dict[tuple, float] = {}  # (channel id, keyword) -> last reply time
         self._upgraded = False             # the start-up dashboard refresh has run
         self._last_digest_day = None       # date of the last stale-ticket digest
         self._staff_users: dict[int, set[int]] = {}   # server id -> members given access with /ticket grant
@@ -1904,6 +1906,37 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
         except Exception:
             log.exception("Could not close ticket for deleted channel %s", channel.id)
 
+    async def handle_auto_reply(self, message: discord.Message) -> bool:
+        """Reply with the configured keyword message, only in this server's selected channels."""
+        cfg = config.tickets_for(message.guild)
+        if not cfg.auto_reply_rules:
+            return False
+        found = config.match_auto_reply(cfg, message.channel.id, message.content)
+        if found is None:
+            return False
+        rule, keyword = found
+        last_map = getattr(self, "_auto_reply_last", None)
+        if last_map is None:
+            self._auto_reply_last = last_map = {}
+        now = time.monotonic()
+        key = (message.channel.id, keyword.casefold())
+        last = last_map.get(key)
+        if cfg.auto_reply_cooldown and last is not None and now - last < cfg.auto_reply_cooldown:
+            return False
+        last_map[key] = now
+        if len(last_map) > 5000:
+            last_map.clear()
+        text = (rule.response.replace("{user}", message.author.mention)
+                .replace("{channel}", message.channel.mention)
+                .replace("{server}", message.guild.name))
+        for link in getattr(cfg, "dashboard_links", ()):
+            if link.url:
+                text = text.replace("{link:" + link.key + "}", link.url)
+        await message.reply(text, mention_author=True,
+                            allowed_mentions=discord.AllowedMentions(users=True, roles=False,
+                                                                    everyone=False))
+        return True
+
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         if message.author.bot or message.guild is None:
@@ -1913,6 +1946,10 @@ class Tickets(commands.GroupCog, group_name="ticket", group_description="Client 
                 await self.bot.db.touch_ticket(message.channel.id)
         except Exception:
             log.debug("Could not touch ticket activity", exc_info=True)
+        try:
+            await self.handle_auto_reply(message)
+        except Exception:
+            log.exception("Auto-responder failed in channel %s", getattr(message.channel, "id", "?"))
 
 
 class TicketPanel(commands.GroupCog, group_name="ticketpanel",

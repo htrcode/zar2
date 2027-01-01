@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Union
@@ -122,6 +123,20 @@ TICKET_PREFIX = "ticket"
 TICKET_CLOSED_PREFIX = "closed"
 TICKET_STALE_DAYS = 3  # tickets idle this long show up as stale
 TICKET_MAX_OPEN_PER_USER = 3  # 0 = unlimited (staff are never limited)
+
+# --- Keyword auto-responder ------------------------------------------------
+# The bot replies with a message when someone writes a keyword, but ONLY in
+# the channels you list here. Example:
+#   AUTO_RESPONDER_CHANNEL_IDS = "111,222"
+#   AUTO_RESPONDER_RULES = {"fpanel": "Here is the Free Panel: https://..."}
+# One rule with several keywords:
+#   AUTO_RESPONDER_RULES = {"free_panel": {"keywords": ["fpanel", "free panel"],
+#                                         "response": "Here is the Free Panel: https://..."}}
+# A server can set its own block as "auto_responder" in ticket_guilds.json
+# (channel_ids, cooldown_seconds, rules) — see that file.
+AUTO_RESPONDER_CHANNEL_IDS = ""
+AUTO_RESPONDER_COOLDOWN_SECONDS = 10
+AUTO_RESPONDER_RULES = {}
 
 # Public panel content. Each server can override these in ticket_guilds.json
 # (panel_title / panel_description / panel_button).
@@ -396,6 +411,102 @@ TICKET_DASHBOARD_LINKS = (
 _TICKET_KINDS = ("purchase", "enquiry", "support")
 
 
+@dataclass(frozen=True)
+class AutoReplyRule:
+    """One keyword auto-reply: any keyword in a selected channel gets ``response``."""
+
+    keywords: tuple
+    response: str
+    channel_ids: tuple = ()  # empty = the server's selected auto-responder channels
+
+
+def _auto_responder_settings(raw) -> dict:
+    """The ``auto_responder`` block of a server: selected channels and keyword rules."""
+    raw = raw if isinstance(raw, dict) else {}
+    channels = tuple(_as_ids(raw.get("channel_ids") or raw.get("channels")))
+    try:
+        cooldown = max(0, int(raw.get("cooldown_seconds", AUTO_RESPONDER_COOLDOWN_SECONDS)))
+    except (TypeError, ValueError):
+        cooldown = AUTO_RESPONDER_COOLDOWN_SECONDS
+    items = []
+    raw_rules = raw.get("rules")
+    if isinstance(raw_rules, list):
+        items = raw_rules
+    elif isinstance(raw_rules, dict):
+        for key, value in raw_rules.items():
+            key = str(key).strip()
+            if not key or key.startswith("_"):
+                continue  # comment
+            if isinstance(value, str):
+                items.append({"keywords": [key], "response": value})
+            elif isinstance(value, dict):
+                item = dict(value)
+                if "keywords" not in item and "keyword" not in item:
+                    item["keywords"] = [key]
+                items.append(item)
+    rules: List[AutoReplyRule] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        raw_keywords = item.get("keywords", item.get("keyword", ()))
+        if isinstance(raw_keywords, str):
+            raw_keywords = [k.strip() for k in raw_keywords.replace(";", ",").split(",")]
+        if not isinstance(raw_keywords, (list, tuple)):
+            continue
+        keywords = tuple(dict.fromkeys(str(k).strip() for k in raw_keywords if str(k).strip()))
+        response = str(item.get("response") or item.get("message") or item.get("reply") or "").strip()
+        if not keywords or not response:
+            continue
+        rules.append(AutoReplyRule(
+            keywords=keywords,
+            response=response[:2000],
+            channel_ids=tuple(_as_ids(item.get("channel_ids") or item.get("channels"))),
+        ))
+    return {
+        "auto_reply_channels": channels,
+        "auto_reply_rules": tuple(rules),
+        "auto_reply_cooldown": cooldown,
+    }
+
+
+def _keyword_matches(keyword: str, text: str) -> bool:
+    """True when ``keyword`` appears in ``text`` as a whole word (case-insensitive)."""
+    kw = str(keyword or "").strip().casefold()
+    if not kw or not text:
+        return False
+    pattern = re.escape(kw)
+    if kw[0].isalnum():
+        pattern = r"(?<![a-z0-9])" + pattern
+    if kw[-1].isalnum():
+        pattern += r"(?![a-z0-9])"
+    return re.search(pattern, text) is not None
+
+
+def match_auto_reply(cfg: "GuildTickets", channel_id, content):
+    """The (rule, keyword) that answers ``content`` in ``channel_id``, or None.
+
+    Only the server's selected channels (or a rule's own channels) are answered.
+    When several keywords match, the longest one wins, so "free panel" is picked
+    over "panel". One message gets at most one reply.
+    """
+    text = str(content or "").casefold()
+    if not text or not channel_id:
+        return None
+    try:
+        channel_id = int(channel_id)
+    except (TypeError, ValueError):
+        return None
+    best = None
+    for rule in cfg.auto_reply_rules:
+        channels = rule.channel_ids or cfg.auto_reply_channels
+        if channel_id not in channels:
+            continue
+        for keyword in rule.keywords:
+            if _keyword_matches(keyword, text) and (best is None or len(keyword) > len(best[1])):
+                best = (rule, keyword)
+    return best
+
+
 def _dashboard_asset(value) -> str:
     """The dashboard banner: an http(s) image URL, a local image file, else the bundled one."""
     text = str(value or "").strip()
@@ -511,6 +622,10 @@ class GuildTickets:
     dashboard_links: tuple = TICKET_DASHBOARD_LINKS
     dashboard_offers: str = TICKET_DASHBOARD_OFFERS
     dashboard_faq: str = TICKET_DASHBOARD_FAQ
+    # Keyword auto-responder (only in the selected channels).
+    auto_reply_channels: tuple = ()
+    auto_reply_rules: tuple = ()
+    auto_reply_cooldown: int = AUTO_RESPONDER_COOLDOWN_SECONDS
     prefix: str = "ticket"
     closed_prefix: str = "closed"
     stale_days: int = 3
@@ -616,6 +731,11 @@ def _flat_tickets(guild_id: Optional[int]) -> GuildTickets:
         max_open_per_user=TICKET_MAX_OPEN_PER_USER,
         auto_close_hours=TICKET_AUTO_CLOSE_HOURS,
         closed_delete_hours=TICKET_CLOSED_DELETE_HOURS,
+        **_auto_responder_settings({
+            "channel_ids": _ids("AUTO_RESPONDER_CHANNEL_IDS", AUTO_RESPONDER_CHANNEL_IDS),
+            "cooldown_seconds": _number("AUTO_RESPONDER_COOLDOWN_SECONDS", AUTO_RESPONDER_COOLDOWN_SECONDS),
+            "rules": AUTO_RESPONDER_RULES,
+        }),
         source="config.py",
     )
 
@@ -667,6 +787,7 @@ def _parse_guild_tickets(guild_id: int, raw: dict) -> GuildTickets:
         max_open_per_user=max(max_open, 0),
         auto_close_hours=max(auto_close_hours, 1),
         closed_delete_hours=max(closed_delete_hours, 1),
+        **_auto_responder_settings(raw.get("auto_responder")),
         source="ticket_guilds.json",
     )
 

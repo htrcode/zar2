@@ -118,6 +118,13 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual([(l.key, l.url) for l in cfg.dashboard_links],
                          [("website", "https://acme.example"), ("bad", "")])
 
+    def test_heading_and_select_placeholder_are_separate(self):
+        cfg = self.cfg(heading="Heading text", placeholder="Menu text")
+        self.assertEqual(cfg.dashboard_heading, "Heading text")
+        self.assertEqual(cfg.dashboard_placeholder, "Menu text")
+        fallback = self.cfg(heading="Only heading")
+        self.assertEqual(fallback.dashboard_placeholder, "Only heading")
+
     def test_offers_faq_and_category_terms_are_configurable(self):
         cfg = self.cfg(offers="20% off all VPS", faq="FAQ text",
                        categories={"host_purchase": {"terms": "Terms for buying"}})

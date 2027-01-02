@@ -375,6 +375,8 @@ class TicketDashboardLink:
 
 TICKET_DASHBOARD_HEADING = "Select a Ticket Category"
 TICKET_DASHBOARD_HINT = "Choose the option that best fits your request."
+#: Grey text inside the category select menu (defaults to the heading when unset).
+TICKET_DASHBOARD_PLACEHOLDER = "Select a Ticket Category"
 TICKET_DASHBOARD_BRAND = "HectorHosting"
 TICKET_DASHBOARD_TAGLINE = "GAME Servers | VPS | WEB Hosting | BOT Hosting."
 TICKET_DASHBOARD_BANNER = "assets/ticket_dashboard_banner.png"
@@ -582,6 +584,8 @@ def _dashboard_settings(raw) -> dict:
         "dashboard_tagline": str(raw.get("tagline") or TICKET_DASHBOARD_TAGLINE)[:100],
         "dashboard_heading": str(raw.get("heading") or TICKET_DASHBOARD_HEADING)[:120],
         "dashboard_hint": str(raw.get("hint") or TICKET_DASHBOARD_HINT)[:200],
+        "dashboard_placeholder": str(raw.get("placeholder") or raw.get("select_placeholder")
+                                    or raw.get("heading") or TICKET_DASHBOARD_PLACEHOLDER)[:150],
         "dashboard_categories": tuple(categories[:25]),
         "dashboard_links": tuple(links[:5]),
         "dashboard_offers": str(raw.get("offers") or TICKET_DASHBOARD_OFFERS)[:1500],
@@ -618,6 +622,7 @@ class GuildTickets:
     dashboard_tagline: str = TICKET_DASHBOARD_TAGLINE
     dashboard_heading: str = TICKET_DASHBOARD_HEADING
     dashboard_hint: str = TICKET_DASHBOARD_HINT
+    dashboard_placeholder: str = TICKET_DASHBOARD_PLACEHOLDER
     dashboard_categories: tuple = TICKET_DASHBOARD_CATEGORIES
     dashboard_links: tuple = TICKET_DASHBOARD_LINKS
     dashboard_offers: str = TICKET_DASHBOARD_OFFERS

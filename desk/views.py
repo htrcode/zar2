@@ -906,6 +906,7 @@ class TicketDashboardView(discord.ui.LayoutView):
         tagline = getattr(self.cfg, "dashboard_tagline", "") or ""
         title = getattr(self.cfg, "dashboard_heading", "") or config.TICKET_DASHBOARD_HEADING
         hint = getattr(self.cfg, "dashboard_hint", "") or ""
+        placeholder = (getattr(self.cfg, "dashboard_placeholder", "") or title)
 
         if brand:
             header = f"## {discord.utils.escape_markdown(brand)}"
@@ -928,7 +929,7 @@ class TicketDashboardView(discord.ui.LayoutView):
                 description=(category.description or None), emoji=(category.emoji or None)))
         if options:
             self.category_select = discord.ui.Select(
-                custom_id="tdash:category", placeholder=title[:150],
+                custom_id="tdash:category", placeholder=placeholder[:150],
                 min_values=1, max_values=1, options=options[:25])
             self.category_select.callback = self.on_category
             items.append(discord.ui.ActionRow(self.category_select))

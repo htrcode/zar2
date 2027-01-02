@@ -169,7 +169,10 @@ server (guild) id:
   without an http(s) url is shown disabled until its URL is set. The **FAQ** link is a button that
   sends the configured `dashboard.faq` text only to the member who clicks it. `/ticketpanel refresh`
   reloads `ticket_guilds.json` and updates every posted dashboard at once, so offers, FAQ text
-  and category terms can be changed without posting the panel again.
+  and category terms can be changed without posting the panel again. The dashboard wording is
+  per server: `dashboard.heading` is the bold question, `dashboard.hint` is the small line under
+  it, and `dashboard.placeholder` is the grey text inside the category select menu (it defaults
+  to `heading` when omitted, so both texts can be different).
 * **Dashboard banner, tagline and emojis**: set `dashboard.banner` in `ticket_guilds.json` to a local
   image file or an `http(s)` image URL to use your own banner (omit it for the bundled
   `assets/ticket_dashboard_banner.png`). The text under the server name is `dashboard.tagline`. Emojis
